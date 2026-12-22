@@ -1,0 +1,163 @@
+import crypto from 'node:crypto';
+import express from 'express';
+import cors from 'cors';
+import { z } from 'zod';
+import { query } from './db.js';
+import { CITY_CENTRES, normalizeCity } from './cities.js';
+import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// ---------- Validation rules (zod) ----------
+const ALLERGENS = ['dairy', 'gluten', 'soy', 'peanut', 'tree_nut', 'egg', 'shellfish'];
+
+// "Peanuts" -> "peanut", "tree nut" -> "tree_nut"
+const allergen = z.preprocess(
+  (v) => {
+    if (typeof v !== 'string') return v;
+    const s = v.trim().toLowerCase().replace(/[\s-]+/g, '_');
+    return ALLERGENS.includes(s.replace(/s$/, '')) ? s.replace(/s$/, '') : s;
+  },
+  z.enum(ALLERGENS)
+);
+
+const city = z
+  .string()
+  .transform((v) => normalizeCity(v))
+  .refine((v) => v !== null, {
+    message: `city must be one of: ${Object.keys(CITY_CENTRES).join(', ')}`,
+  });
+
+const diet = z.enum(['veg', 'jain', 'eggetarian', 'nonveg']);
+const budget = z.number().int().positive().max(100000);
+
+const profileFields = {
+  name: z.string().trim().min(1).max(100).optional(),
+  diet,
+  allergens: z.array(allergen).default([]),
+  city,
+  address: z.string().trim().max(300).optional(),
+  budget: budget.default(500),
+};
+
+const signupSchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email()),
+  password: z.string().min(8).max(100),
+  ...profileFields,
+});
+const loginSchema = z.object({
+  email: z.string().trim().toLowerCase(),
+  password: z.string(),
+});
+const evalSchema = z.object({
+  diet,
+  allergens: profileFields.allergens,
+  city,
+  budget: budget.default(500),
+});
+// For updates, a field the caller did not send must stay untouched, so no defaults here.
+const updateSchema = z
+  .object({ ...profileFields, allergens: z.array(allergen), budget })
+  .partial();
+
+// Run a schema; on failure send a clear 400 and return null.
+function parse(schema, body, res) {
+  const result = schema.safeParse(body);
+  if (!result.success) {
+    res.status(400).json({
+      error: 'Invalid input',
+      details: result.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`),
+    });
+    return null;
+  }
+  return result.data;
+}
+
+async function createUser({ email, password, name, diet, allergens, city, address, budget }) {
+  const centre = CITY_CENTRES[city];
+  const { rows } = await query(
+    `INSERT INTO users (email, password_hash, name, diet, allergens, city, address, lat, lng, budget)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [
+      email,
+      await hashPassword(password),
+      name ?? null,
+      diet,
+      allergens,
+      city,
+      address ?? `${city} city centre`,
+      centre.lat,
+      centre.lng,
+      budget,
+    ]
+  );
+  return publicUser(rows[0]);
+}
+
+// ---------- Routes ----------
+app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+app.post('/api/auth/signup', async (req, res) => {
+  const data = parse(signupSchema, req.body, res);
+  if (!data) return;
+  try {
+    const user = await createUser(data);
+    res.status(201).json({ token: signToken(user.id), user });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'Email already registered' });
+    throw err;
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const data = parse(loginSchema, req.body, res);
+  if (!data) return;
+  const { rows } = await query('SELECT * FROM users WHERE email = $1', [data.email]);
+  const row = rows[0];
+  // Same message for "no such user" and "wrong password" so attackers learn nothing.
+  if (!row || !(await checkPassword(data.password, row.password_hash))) {
+    return res.status(401).json({ error: 'Invalid email or password' });
+  }
+  res.json({ token: signToken(row.id), user: publicUser(row) });
+});
+
+app.get('/api/me', requireAuth, (req, res) => res.json(req.user));
+
+app.patch('/api/me', requireAuth, async (req, res) => {
+  const data = parse(updateSchema, req.body, res);
+  if (!data) return;
+  const merged = { ...req.user, ...data };
+  const centre = CITY_CENTRES[merged.city];
+  const { rows } = await query(
+    `UPDATE users SET name=$1, diet=$2, allergens=$3, city=$4, address=$5, lat=$6, lng=$7, budget=$8
+     WHERE id=$9 RETURNING *`,
+    [merged.name, merged.diet, merged.allergens, merged.city,
+     data.address ?? (data.city ? `${merged.city} city centre` : merged.address),
+     centre.lat, centre.lng, merged.budget, req.user.id]
+  );
+  res.json(publicUser(rows[0]));
+});
+
+// Used by the organisers' automated tests: create a fresh user with the given
+// profile and return a token that also works as the MCP bearer token.
+app.post('/api/eval/token', async (req, res) => {
+  const data = parse(evalSchema, req.body, res);
+  if (!data) return;
+  const user = await createUser({
+    ...data,
+    email: `eval-${crypto.randomUUID()}@twiggy.test`,
+    password: crypto.randomBytes(24).toString('hex'),
+    name: 'Eval User',
+  });
+  res.json({ token: signToken(user.id) });
+});
+
+// Catch-all for unexpected errors: log details, send a safe message.
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+export default app;
