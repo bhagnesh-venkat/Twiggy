@@ -4,8 +4,11 @@ import cors from 'cors';
 import { z } from 'zod';
 import { query } from './db.js';
 import { CITY_CENTRES, normalizeCity } from './cities.js';
+import { searchSchema, searchRestaurants, getMenu, bool } from './commerce.js';
+import { viewCart, addToCart, setCartItemQuantity, clearCart } from './cart.js';
+import { previewOrder, placeOrder, trackOrder, listOrders, cancelOrder } from './orders.js';
+import { CommerceError } from './errors.js';
 import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
-import { searchSchema, searchRestaurants, getMenu } from './commerce.js';
 
 const app = express();
 app.use(cors());
@@ -154,6 +157,49 @@ app.get('/api/restaurants/:id/menu', requireAuth, async (req, res) => {
   res.json(menu);
 });
 
+// ---------- Cart ----------
+const addItemSchema = z.object({
+  dish_id: z.string().trim().min(1),
+  quantity: z.number().int().default(1),
+});
+const quantitySchema = z.object({ quantity: z.number().int() });
+
+app.get('/api/cart', requireAuth, async (req, res) => res.json(await viewCart(req.user)));
+
+app.post('/api/cart/items', requireAuth, async (req, res) => {
+  const data = parse(addItemSchema, req.body, res);
+  if (!data) return;
+  res.status(201).json(await addToCart(req.user, data.dish_id, data.quantity));
+});
+
+app.patch('/api/cart/items/:dishId', requireAuth, async (req, res) => {
+  const data = parse(quantitySchema, req.body, res);
+  if (!data) return;
+  res.json(await setCartItemQuantity(req.user, req.params.dishId, data.quantity));
+});
+
+app.delete('/api/cart', requireAuth, async (req, res) => res.json(await clearCart(req.user)));
+
+// ---------- Orders ----------
+const placeSchema = z.object({
+  confirmation_id: z.string().trim().min(1),
+  acknowledge_warnings: bool.optional(),
+});
+
+app.post('/api/orders/preview', requireAuth, async (req, res) => res.json(await previewOrder(req.user)));
+
+app.post('/api/orders', requireAuth, async (req, res) => {
+  const data = parse(placeSchema, req.body, res);
+  if (!data) return;
+  res.status(201).json(
+    await placeOrder(req.user, data.confirmation_id, { acknowledge_warnings: data.acknowledge_warnings })
+  );
+});
+
+app.get('/api/orders', requireAuth, async (req, res) => res.json(await listOrders(req.user)));
+app.get('/api/orders/:id', requireAuth, async (req, res) => res.json(await trackOrder(req.user, req.params.id)));
+app.post('/api/orders/:id/cancel', requireAuth, async (req, res) => res.json(await cancelOrder(req.user, req.params.id)));
+
 // Used by the organisers' automated tests: create a fresh user with the given
 // profile and return a token that also works as the MCP bearer token.
 app.post('/api/eval/token', async (req, res) => {
@@ -170,6 +216,10 @@ app.post('/api/eval/token', async (req, res) => {
 
 // Catch-all for unexpected errors: log details, send a safe message.
 app.use((err, req, res, next) => {
+  // Expected refusals (blocked dish, closed restaurant, bad confirmation...) are not bugs.
+  if (err instanceof CommerceError) {
+    return res.status(err.status).json({ error: err.message, code: err.code });
+  }
   console.error(err);
   res.status(500).json({ error: 'Internal server error' });
 });

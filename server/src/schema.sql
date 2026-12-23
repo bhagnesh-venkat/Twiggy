@@ -87,3 +87,6 @@ CREATE TABLE IF NOT EXISTS order_items (
   price    INTEGER NOT NULL,
   quantity INTEGER NOT NULL
 );
+
+-- Added later: the address an order was delivered to, copied at order time.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_address TEXT;

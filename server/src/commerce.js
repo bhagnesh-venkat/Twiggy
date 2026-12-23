@@ -5,7 +5,7 @@ import { dishBlockReason } from './rules.js';
 
 // ---------- Input rules for search (shared by REST now, MCP tools later) ----------
 // Query-string values arrive as text ("true", "300"), so accept both forms.
-const bool = z.preprocess(
+export const bool = z.preprocess(
   (v) => (v === 'true' ? true : v === 'false' ? false : v),
   z.boolean()
 );
