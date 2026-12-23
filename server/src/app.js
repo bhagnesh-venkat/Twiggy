@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { query } from './db.js';
 import { CITY_CENTRES, normalizeCity } from './cities.js';
 import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
+import { searchSchema, searchRestaurants, getMenu } from './commerce.js';
 
 const app = express();
 app.use(cors());
@@ -138,6 +139,19 @@ app.patch('/api/me', requireAuth, async (req, res) => {
      centre.lat, centre.lng, merged.budget, req.user.id]
   );
   res.json(publicUser(rows[0]));
+});
+
+// ---------- Restaurants ----------
+app.get('/api/restaurants', requireAuth, async (req, res) => {
+  const filters = parse(searchSchema, req.query, res);
+  if (!filters) return;
+  res.json(await searchRestaurants(req.user, filters));
+});
+
+app.get('/api/restaurants/:id/menu', requireAuth, async (req, res) => {
+  const menu = await getMenu(req.user, req.params.id);
+  if (!menu) return res.status(404).json({ error: 'Restaurant not found' });
+  res.json(menu);
 });
 
 // Used by the organisers' automated tests: create a fresh user with the given
