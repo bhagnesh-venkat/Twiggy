@@ -1,6 +1,9 @@
 // The safety rules. Pure functions: no database, no AI, easy to test.
 // Every part of Twiggy (REST API, MCP tools, cart, orders) uses THESE functions.
 
+// The allergens that exist in our data.
+export const ALLERGENS = ['dairy', 'gluten', 'soy', 'peanut', 'tree_nut', 'egg', 'shellfish'];
+
 // Which dish types does each diet allow?
 const DIET_ALLOWS = {
   veg: ['veg'],

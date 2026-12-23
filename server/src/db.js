@@ -3,6 +3,9 @@ import pg from 'pg';
 
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
+  // Serverless hosting can start many copies of the app, and each copy holds its own
+  // connections. Keep the pool small so the database is never overwhelmed.
+  max: Number(process.env.DB_POOL_MAX) || 5,
 });
 
 export const query = (text, params) => pool.query(text, params);

@@ -8,6 +8,8 @@ import { searchSchema, searchRestaurants, getMenu, bool } from './commerce.js';
 import { viewCart, addToCart, setCartItemQuantity, clearCart } from './cart.js';
 import { previewOrder, placeOrder, trackOrder, listOrders, cancelOrder } from './orders.js';
 import { CommerceError } from './errors.js';
+import { ALLERGENS } from './rules.js';
+import { handleMcp } from './mcp.js';
 import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
 
 const app = express();
@@ -15,7 +17,6 @@ app.use(cors());
 app.use(express.json());
 
 // ---------- Validation rules (zod) ----------
-const ALLERGENS = ['dairy', 'gluten', 'soy', 'peanut', 'tree_nut', 'egg', 'shellfish'];
 
 // "Peanuts" -> "peanut", "tree nut" -> "tree_nut"
 const allergen = z.preprocess(
@@ -143,6 +144,9 @@ app.patch('/api/me', requireAuth, async (req, res) => {
   );
   res.json(publicUser(rows[0]));
 });
+
+// ---------- MCP endpoint (for Claude Desktop, Cursor, MCP Inspector, Genie...) ----------
+app.all('/mcp', handleMcp);
 
 // ---------- Restaurants ----------
 app.get('/api/restaurants', requireAuth, async (req, res) => {
