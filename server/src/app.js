@@ -11,6 +11,7 @@ import { CommerceError } from './errors.js';
 import { ALLERGENS } from './rules.js';
 import { handleMcp } from './mcp.js';
 import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
+import { HOME_HTML } from './home.js';
 
 const app = express();
 app.use(cors());
@@ -103,6 +104,7 @@ async function createUser({ email, password, name, diet, allergens, city, addres
 
 // ---------- Routes ----------
 app.get('/api/health', (req, res) => res.json({ ok: true }));
+app.get('/', (req, res) => res.type('html').send(HOME_HTML));
 
 app.post('/api/auth/signup', async (req, res) => {
   const data = parse(signupSchema, req.body, res);
