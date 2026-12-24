@@ -11,6 +11,7 @@ import { CommerceError } from './errors.js';
 import { ALLERGENS } from './rules.js';
 import { handleMcp } from './mcp.js';
 import { HOME_HTML } from './home.js';
+import { CLIENT_HTML } from './client-html.js';
 import { createGenieRouter } from './genie/routes.js';
 import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
 
@@ -105,7 +106,8 @@ async function createUser({ email, password, name, diet, allergens, city, addres
 
 // ---------- Routes ----------
 app.get('/api/health', (req, res) => res.json({ ok: true }));
-app.get('/', (req, res) => res.type('html').send(HOME_HTML));
+// The web app (or the plain placeholder page if the app has not been built yet).
+app.get('/', (req, res) => res.set('Cache-Control', 'no-cache').type('html').send(CLIENT_HTML ?? HOME_HTML));
 
 app.post('/api/auth/signup', async (req, res) => {
   const data = parse(signupSchema, req.body, res);
