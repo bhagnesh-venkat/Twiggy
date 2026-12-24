@@ -10,8 +10,9 @@ import { previewOrder, placeOrder, trackOrder, listOrders, cancelOrder } from '.
 import { CommerceError } from './errors.js';
 import { ALLERGENS } from './rules.js';
 import { handleMcp } from './mcp.js';
-import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
 import { HOME_HTML } from './home.js';
+import { createGenieRouter } from './genie/routes.js';
+import { hashPassword, checkPassword, signToken, publicUser, requireAuth } from './auth.js';
 
 const app = express();
 app.use(cors());
@@ -149,6 +150,9 @@ app.patch('/api/me', requireAuth, async (req, res) => {
 
 // ---------- MCP endpoint (for Claude Desktop, Cursor, MCP Inspector, Genie...) ----------
 app.all('/mcp', handleMcp);
+
+// ---------- Genie: the chat agent ----------
+app.use('/api/genie', createGenieRouter());
 
 // ---------- Restaurants ----------
 app.get('/api/restaurants', requireAuth, async (req, res) => {

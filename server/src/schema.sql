@@ -90,3 +90,14 @@ CREATE TABLE IF NOT EXISTS order_items (
 
 -- Added later: the address an order was delivered to, copied at order time.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_address TEXT;
+
+-- Genie conversations: the model's message history and the ordering-guard state, per user.
+CREATE TABLE IF NOT EXISTS genie_sessions (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  contents   JSONB NOT NULL DEFAULT '[]',
+  state      JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_genie_sessions_user ON genie_sessions (user_id, updated_at DESC);

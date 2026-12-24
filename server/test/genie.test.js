@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isAffirmative, emptyState, onPreviewCreated, onCustomerMessage, onCartChanged, checkPlaceOrder,
+} from '../src/genie/guard.js';
+import { trimHistory, toTranscript } from '../src/genie/history.js';
+import { toGeminiTools, pushPart, createGeminiLlm, LlmBusyError } from '../src/genie/llm.js';
+
+// ---------- what counts as "yes" ----------
+test('plain yes-answers are affirmative', () => {
+  for (const t of ['yes', 'Yes!', 'y', 'ok', 'Okay, place the order', 'yes please', 'go ahead', 'place it', 'Yes, place the order', 'haan kar do', 'sure']) {
+    assert.equal(isAffirmative(t), true, t);
+  }
+});
+
+test('anything else is NOT a yes', () => {
+  for (const t of ['no', 'yes but make it two', 'ok add a coke', 'wait', 'cancel', 'what is the total?', 'yes no', '', 'sounds good, but is it spicy?']) {
+    assert.equal(isAffirmative(t), false, t);
+  }
+});
+
+// ---------- the ordering gate ----------
+const preview = (over = {}) => ({ confirmation_id: 'cnf_1', total: 343, requires_acknowledgement: false, ...over });
+
+test('no preview -> place_order refused', () => {
+  const d = checkPlaceOrder(emptyState(), { confirmation_id: 'cnf_1' });
+  assert.equal(d.allowed, false);
+  assert.equal(d.code, 'CUSTOMER_CONFIRMATION_REQUIRED');
+});
+
+test('preview shown but customer has not answered -> refused', () => {
+  const s = emptyState();
+  onPreviewCreated(s, preview());
+  assert.equal(checkPlaceOrder(s, { confirmation_id: 'cnf_1' }).allowed, false);
+});
+
+test('one yes after the preview -> allowed, without acknowledging warnings', () => {
+  const s = emptyState();
+  onPreviewCreated(s, preview());
+  onCustomerMessage(s, 'yes');
+  const d = checkPlaceOrder(s, { confirmation_id: 'cnf_1' });
+  assert.equal(d.allowed, true);
+  assert.equal(d.acknowledge_warnings, false);
+});
+
+test('a wrong confirmation id is refused even after a yes', () => {
+  const s = emptyState();
+  onPreviewCreated(s, preview());
+  onCustomerMessage(s, 'yes');
+  assert.equal(checkPlaceOrder(s, { confirmation_id: 'cnf_other' }).allowed, false);
+});
+
+test('a yes that arrives BEFORE any preview does not count', () => {
+  const s = emptyState();
+  onCustomerMessage(s, 'yes');
+  onPreviewCreated(s, preview());
+  assert.equal(checkPlaceOrder(s, { confirmation_id: 'cnf_1' }).allowed, false);
+});
+
+test('warnings need TWO consecutive yes-answers, then acknowledge is set by code', () => {
+  const s = emptyState();
+  onPreviewCreated(s, preview({ total: 3430, requires_acknowledgement: true }));
+  onCustomerMessage(s, 'yes');
+  const first = checkPlaceOrder(s, { confirmation_id: 'cnf_1' });
+  assert.equal(first.allowed, false);
+  assert.match(first.message, /SECOND/);
+  onCustomerMessage(s, 'yes, go ahead');
+  const second = checkPlaceOrder(s, { confirmation_id: 'cnf_1', acknowledge_warnings: false });
+  assert.equal(second.allowed, true);
+  assert.equal(second.acknowledge_warnings, true);
+});
+
+test('a message in between resets the yes-count', () => {
+  const s = emptyState();
+  onPreviewCreated(s, preview({ requires_acknowledgement: true }));
+  onCustomerMessage(s, 'yes');
+  onCustomerMessage(s, 'hmm, what is the ETA?');
+  onCustomerMessage(s, 'yes');
+  assert.equal(checkPlaceOrder(s, { confirmation_id: 'cnf_1' }).allowed, false);
+});
+
+test('changing the cart invalidates the preview', () => {
+  const s = emptyState();
+  onPreviewCreated(s, preview());
+  onCustomerMessage(s, 'yes');
+  onCartChanged(s);
+  assert.equal(checkPlaceOrder(s, { confirmation_id: 'cnf_1' }).allowed, false);
+});
+
+// ---------- history helpers ----------
+const u = (t) => ({ role: 'user', parts: [{ text: t }] });
+const m = (t) => ({ role: 'model', parts: [{ text: t }] });
+const call = { role: 'model', parts: [{ functionCall: { id: 'a', name: 'view_cart', args: {} } }] };
+const resp = { role: 'user', parts: [{ functionResponse: { id: 'a', name: 'view_cart', response: { result: {}, summary: 'cart: 0 item(s), Rs 0' } } }] };
+
+test('trimHistory starts at a customer message and never splits a tool call from its response', () => {
+  const h = [u('1'), m('a'), u('2'), call, resp, m('b'), u('3'), m('c')];
+  assert.deepEqual(trimHistory(h, 2), [u('2'), call, resp, m('b'), u('3'), m('c')]);
+  assert.deepEqual(trimHistory(h, 10), h);
+});
+
+test('toTranscript builds chat messages with a tool trace', () => {
+  const t = toTranscript([u('hi'), call, resp, m('Your cart is empty.')]);
+  assert.equal(t.length, 2);
+  assert.equal(t[0].text, 'hi');
+  assert.equal(t[1].text, 'Your cart is empty.');
+  assert.equal(t[1].tools[0].name, 'view_cart');
+  assert.equal(t[1].tools[0].ok, true);
+  assert.match(t[1].tools[0].summary, /cart/);
+});
+
+// ---------- Gemini adapter ----------
+test('tool schemas are cleaned for Gemini', () => {
+  const tools = toGeminiTools([
+    {
+      name: 'search',
+      description: 'd',
+      inputSchema: {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        additionalProperties: false,
+        required: ['q'],
+        properties: {
+          q: { type: 'string', description: 'text' },
+          n: { type: 'integer', minimum: 1, maximum: 5, default: 10, exclusiveMinimum: 0 },
+          a: { type: 'array', items: { type: 'string', enum: ['x', 'y'] } },
+        },
+      },
+    },
+    { name: 'noargs', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  ]);
+  const p = tools[0].parameters;
+  assert.equal(p.$schema, undefined);
+  assert.equal(p.additionalProperties, undefined);
+  assert.equal(p.properties.n.default, undefined);
+  assert.equal(p.properties.n.exclusiveMinimum, undefined);
+  assert.equal(p.properties.n.maximum, 5);
+  assert.deepEqual(p.properties.a.items.enum, ['x', 'y']);
+  assert.deepEqual(p.required, ['q']);
+  assert.equal(tools[1].parameters, undefined); // no parameters at all for an empty tool
+});
+
+test('pushPart merges plain text but keeps signed parts separate', () => {
+  const parts = [];
+  pushPart(parts, { text: 'Hel' });
+  pushPart(parts, { text: 'lo' });
+  pushPart(parts, { text: '!', thoughtSignature: 'SIG' });
+  pushPart(parts, { functionCall: { name: 'x', args: {} } });
+  assert.equal(parts.length, 3);
+  assert.equal(parts[0].text, 'Hello');
+  assert.equal(parts[1].thoughtSignature, 'SIG');
+});
+
+const fakeAi = (responders) => {
+  let n = 0;
+  return { calls: () => n, models: { generateContentStream: async () => responders[n++]() } };
+};
+const streamOf = (...chunks) => (async function* () { for (const c of chunks) yield c; })();
+const chunk = (...parts) => ({ candidates: [{ content: { role: 'model', parts } }] });
+
+test('adapter streams text and collects tool calls', async () => {
+  const ai = fakeAi([() => streamOf(chunk({ text: 'Let me ' }), chunk({ text: 'look.' }), chunk({ functionCall: { id: 'f1', name: 'search_restaurants', args: { veg: true } }, thoughtSignature: 'S' }))]);
+  const llm = createGeminiLlm({ ai, model: 'm' });
+  const seen = [];
+  const out = await llm.generate({ system: 's', contents: [], tools: [], onText: (d) => seen.push(d) });
+  assert.deepEqual(seen, ['Let me ', 'look.']);
+  assert.equal(out.parts[0].text, 'Let me look.');
+  assert.equal(out.parts[1].thoughtSignature, 'S');
+  assert.deepEqual(out.functionCalls, [{ id: 'f1', name: 'search_restaurants', args: { veg: true } }]);
+});
+
+test('adapter retries a 429 once, then succeeds', async () => {
+  const busy = Object.assign(new Error('quota. Please retry in 3s'), { status: 429 });
+  const ai = fakeAi([() => { throw busy; }, () => streamOf(chunk({ text: 'ok' }))]);
+  const llm = createGeminiLlm({ ai, sleep: async () => {} });
+  const out = await llm.generate({ system: 's', contents: [], tools: [] });
+  assert.equal(out.parts[0].text, 'ok');
+  assert.equal(ai.calls(), 2);
+});
+
+test('adapter gives up politely after repeated 429s', async () => {
+  const busy = Object.assign(new Error('quota'), { status: 429 });
+  const ai = fakeAi([() => { throw busy; }, () => { throw busy; }, () => { throw busy; }]);
+  const llm = createGeminiLlm({ ai, sleep: async () => {} });
+  await assert.rejects(() => llm.generate({ system: 's', contents: [], tools: [] }), LlmBusyError);
+});
+
+test('adapter does not retry real errors', async () => {
+  const bad = Object.assign(new Error('bad request'), { status: 400 });
+  const ai = fakeAi([() => { throw bad; }]);
+  const llm = createGeminiLlm({ ai, sleep: async () => {} });
+  await assert.rejects(() => llm.generate({ system: 's', contents: [], tools: [] }), /bad request/);
+  assert.equal(ai.calls(), 1);
+});
