@@ -10,6 +10,8 @@ import { trimHistory } from './history.js';
 import * as guard from './guard.js';
 
 const MAX_STEPS = 6; // tool-calling rounds per customer message
+// After this long we stop starting new model calls (Vercel also limits how long a request may run).
+const turnBudgetMs = () => Number(process.env.GENIE_TURN_BUDGET_MS) || 45000;
 const SAVED_USER_TURNS = 30;
 
 // ---------- sessions (the conversation is kept on the server, per user) ----------
@@ -122,6 +124,11 @@ export async function runTurn({ user, session, text, llm, emit }) {
     let finished = false;
 
     for (let step = 0; step < MAX_STEPS && !finished; step++) {
+      if (Date.now() - turnStart > turnBudgetMs()) {
+        say('That is taking longer than it should, so I stopped. Your cart is safe. Tell me how you would like to continue.');
+        finished = true;
+        break;
+      }
       const llmStart = Date.now();
       const result = await llm.generate({
         system,

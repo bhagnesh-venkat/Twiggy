@@ -4,7 +4,7 @@ import {
   isAffirmative, emptyState, onPreviewCreated, onCustomerMessage, onCartChanged, checkPlaceOrder,
 } from '../src/genie/guard.js';
 import { trimHistory, toTranscript } from '../src/genie/history.js';
-import { toGeminiTools, pushPart, createGeminiLlm, LlmBusyError } from '../src/genie/llm.js';
+import { toGeminiTools, pushPart, createGeminiLlm, LlmBusyError, LlmTimeoutError } from '../src/genie/llm.js';
 
 // ---------- what counts as "yes" ----------
 test('plain yes-answers are affirmative', () => {
@@ -235,4 +235,30 @@ test('token usage is returned', async () => {
   const ai = recordingAi([() => streamOf({ ...chunk({ text: 'hi' }), usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 50, thoughtsTokenCount: 30 } })]);
   const out = await run(createGeminiLlm({ ai }));
   assert.deepEqual(out.usage, { promptTokens: 1000, outputTokens: 50, thoughtsTokens: 30 });
+});
+
+// ---------- time limits ----------
+const never = () => new Promise(() => {}); // a call that never answers
+
+test('a model call that never starts answering is abandoned with a friendly error', async () => {
+  const ai = recordingAi([never]);
+  const llm = createGeminiLlm({ ai, timeoutMs: 40 });
+  await assert.rejects(() => run(llm), (err) => err instanceof LlmTimeoutError && err instanceof LlmBusyError && /too long/.test(err.message));
+  assert.ok(ai.requests[0].config.abortSignal.aborted); // and the request itself was cancelled
+});
+
+test('a stream that stalls half-way is abandoned too', async () => {
+  const stalled = (async function* () { yield chunk({ text: 'Let me ' }); await never(); })();
+  const llm = createGeminiLlm({ ai: recordingAi([() => stalled]), timeoutMs: 40 });
+  const seen = [];
+  await assert.rejects(() => run(llm, { onText: (d) => seen.push(d) }), LlmTimeoutError);
+  assert.deepEqual(seen, ['Let me ']);
+});
+
+test('time spent waiting out a rate limit does not count against the time limit', async () => {
+  const busy = Object.assign(new Error('quota. Please retry in 1s'), { status: 429 });
+  const ai = recordingAi([() => { throw busy; }, () => streamOf(chunk({ text: 'ok' }))]);
+  const llm = createGeminiLlm({ ai, timeoutMs: 40, sleep: () => new Promise((r) => setTimeout(r, 120)) });
+  const out = await run(llm);
+  assert.equal(out.parts[0].text, 'ok');
 });

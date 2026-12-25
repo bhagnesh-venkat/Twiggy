@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 
 export class LlmBusyError extends Error {}
+export class LlmTimeoutError extends LlmBusyError {}
 
 // ---- MCP tool definitions -> Gemini function declarations ----
 // Gemini accepts only a subset of JSON Schema, so keep the safe keys and drop the rest.
@@ -65,9 +66,27 @@ async function withRetry(call, { retries = 2, sleep = (ms) => new Promise((r) =>
   }
 }
 
+// Run something with a hard time limit. If it stalls, abort the request and give up politely.
+async function withTimeout(work, ms, controller) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new LlmTimeoutError('The AI model took too long to answer. Please try again.'));
+    }, ms);
+  });
+  const job = work();
+  job.catch(() => {}); // if the deadline wins, ignore the late failure of the abandoned job
+  try {
+    return await Promise.race([job, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 
-export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new GoogleGenAI({ apiKey }), sleep, thinking } = {}) {
+export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new GoogleGenAI({ apiKey }), sleep, thinking, timeoutMs = Number(process.env.GEMINI_TIMEOUT_MS) || 25000 } = {}) {
   // "thinking" is how long the model reasons before answering: minimal | low | medium | high.
   // Less thinking = faster replies. If a model rejects the setting, we drop it and carry on.
   let thinkingAllowed = true;
@@ -79,16 +98,19 @@ export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new Google
     thinking: thinking ?? 'default',
     // Streams one model turn. Returns the raw parts (to save in history), tool calls and token usage.
     async generate({ system, contents, tools, onText, onStatus }) {
+      const controller = new AbortController();
+      // Each attempt gets its own time limit; waiting out a rate limit does not count against it.
       const request = () =>
-        ai.models.generateContentStream({
+        withTimeout(() => ai.models.generateContentStream({
           model,
           contents,
           config: {
+            abortSignal: controller.signal,
             systemInstruction: system,
             ...(tools.length ? { tools: [{ functionDeclarations: tools }] } : {}),
             ...(thinkingLevel() ? { thinkingConfig: { thinkingLevel: thinkingLevel() } } : {}),
           },
-        });
+        }), timeoutMs, controller);
       const retryOptions = {
         sleep,
         onRetry: (ms) => onStatus?.(`The AI model is rate-limited. Retrying in ${Math.ceil(ms / 1000)} s…`),
@@ -109,27 +131,29 @@ export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new Google
       const parts = [];
       const functionCalls = [];
       let usage = {};
-      for await (const chunk of stream) {
-        if (chunk.usageMetadata) {
-          usage = {
-            promptTokens: chunk.usageMetadata.promptTokenCount,
-            outputTokens: chunk.usageMetadata.candidatesTokenCount,
-            thoughtsTokens: chunk.usageMetadata.thoughtsTokenCount,
-          };
-        }
-        for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
-          if (part.thought) continue; // internal reasoning is never shown
-          if (typeof part.text === 'string' && part.text) onText?.(part.text);
-          pushPart(parts, part);
-          if (part.functionCall) {
-            functionCalls.push({
-              id: part.functionCall.id,
-              name: part.functionCall.name,
-              args: part.functionCall.args ?? {},
-            });
+      await withTimeout(async () => {
+        for await (const chunk of stream) {
+          if (chunk.usageMetadata) {
+            usage = {
+              promptTokens: chunk.usageMetadata.promptTokenCount,
+              outputTokens: chunk.usageMetadata.candidatesTokenCount,
+              thoughtsTokens: chunk.usageMetadata.thoughtsTokenCount,
+            };
+          }
+          for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
+            if (part.thought) continue; // internal reasoning is never shown
+            if (typeof part.text === 'string' && part.text) onText?.(part.text);
+            pushPart(parts, part);
+            if (part.functionCall) {
+              functionCalls.push({
+                id: part.functionCall.id,
+                name: part.functionCall.name,
+                args: part.functionCall.args ?? {},
+              });
+            }
           }
         }
-      }
+      }, timeoutMs, controller);
       return { parts, functionCalls, usage };
     },
   };
