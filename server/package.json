@@ -12,7 +12,8 @@
     "smoke": "node scripts/smoke.mjs",
     "genie:check": "node scripts/genie-check.mjs",
     "eval": "node scripts/eval.mjs",
-    "eval:timings": "node scripts/eval-timings.mjs"
+    "eval:timings": "node scripts/eval-timings.mjs",
+    "eval:readme": "node scripts/eval-readme.mjs"
   },
   "keywords": [],
   "author": "",

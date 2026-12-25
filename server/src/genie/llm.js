@@ -86,36 +86,51 @@ async function withTimeout(work, ms, controller) {
 
 export const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 
-export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new GoogleGenAI({ apiKey }), sleep, thinking, timeoutMs = Number(process.env.GEMINI_TIMEOUT_MS) || 25000 } = {}) {
+export function createGeminiLlm({
+  apiKey,
+  model = DEFAULT_MODEL,
+  ai = new GoogleGenAI({ apiKey }),
+  sleep,
+  thinking,
+  // A normal model call takes 1 to 6 seconds, so 12 is generous.
+  timeoutMs = Number(process.env.GEMINI_TIMEOUT_MS) || 12000,
+  // Our replies are short. A cap stops a runaway answer (a repetition loop) from streaming for minutes.
+  maxOutputTokens = Number(process.env.GEMINI_MAX_OUTPUT_TOKENS) || 1500,
+} = {}) {
   // "thinking" is how long the model reasons before answering: minimal | low | medium | high.
   // Less thinking = faster replies. If a model rejects the setting, we drop it and carry on.
   let thinkingAllowed = true;
   const thinkingLevel = () =>
     thinking && thinking !== 'default' && thinkingAllowed ? String(thinking).toUpperCase() : undefined;
 
-  return {
-    model,
-    thinking: thinking ?? 'default',
-    // Streams one model turn. Returns the raw parts (to save in history), tool calls and token usage.
-    async generate({ system, contents, tools, onText, onStatus }) {
-      const controller = new AbortController();
-      // Each attempt gets its own time limit; waiting out a rate limit does not count against it.
-      const request = () =>
-        withTimeout(() => ai.models.generateContentStream({
-          model,
-          contents,
-          config: {
-            abortSignal: controller.signal,
-            systemInstruction: system,
-            ...(tools.length ? { tools: [{ functionDeclarations: tools }] } : {}),
-            ...(thinkingLevel() ? { thinkingConfig: { thinkingLevel: thinkingLevel() } } : {}),
-          },
-        }), timeoutMs, controller);
-      const retryOptions = {
-        sleep,
-        onRetry: (ms) => onStatus?.(`The AI model is rate-limited. Retrying in ${Math.ceil(ms / 1000)} s…`),
-      };
+  // One try at asking the model. Throws LlmTimeoutError (with details) if it stalls.
+  async function attempt({ system, contents, tools, onText, onStatus }) {
+    const controller = new AbortController();
+    const seen = { chunks: 0, chars: 0 };
+    const parts = [];
+    const functionCalls = [];
+    let usage = {};
+    let finishReason;
 
+    // Each request gets its own time limit; waiting out a rate limit does not count against it.
+    const request = () =>
+      withTimeout(() => ai.models.generateContentStream({
+        model,
+        contents,
+        config: {
+          abortSignal: controller.signal,
+          maxOutputTokens,
+          systemInstruction: system,
+          ...(tools.length ? { tools: [{ functionDeclarations: tools }] } : {}),
+          ...(thinkingLevel() ? { thinkingConfig: { thinkingLevel: thinkingLevel() } } : {}),
+        },
+      }), timeoutMs, controller);
+    const retryOptions = {
+      sleep,
+      onRetry: (ms) => onStatus?.(`The AI model is rate-limited. Retrying in ${Math.ceil(ms / 1000)} s…`),
+    };
+
+    try {
       let stream;
       try {
         stream = await withRetry(request, retryOptions);
@@ -128,11 +143,9 @@ export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new Google
         }
       }
 
-      const parts = [];
-      const functionCalls = [];
-      let usage = {};
       await withTimeout(async () => {
         for await (const chunk of stream) {
+          seen.chunks += 1;
           if (chunk.usageMetadata) {
             usage = {
               promptTokens: chunk.usageMetadata.promptTokenCount,
@@ -140,9 +153,13 @@ export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new Google
               thoughtsTokens: chunk.usageMetadata.thoughtsTokenCount,
             };
           }
+          finishReason = chunk.candidates?.[0]?.finishReason ?? finishReason;
           for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
             if (part.thought) continue; // internal reasoning is never shown
-            if (typeof part.text === 'string' && part.text) onText?.(part.text);
+            if (typeof part.text === 'string' && part.text) {
+              seen.chars += part.text.length;
+              onText?.(part.text);
+            }
             pushPart(parts, part);
             if (part.functionCall) {
               functionCalls.push({
@@ -154,7 +171,34 @@ export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new Google
           }
         }
       }, timeoutMs, controller);
-      return { parts, functionCalls, usage };
+    } catch (err) {
+      if (err instanceof LlmTimeoutError) {
+        // Was it silent (no data at all) or flowing but never finishing (a runaway answer)?
+        err.emitted = seen.chars > 0 || parts.length > 0;
+        console.warn(`[genie] model call timed out after ${timeoutMs} ms (${seen.chunks} chunks, ${seen.chars} characters received)`);
+      }
+      throw err;
+    }
+    if (finishReason === 'MAX_TOKENS') console.warn('[genie] model reply was cut off at the output-token cap');
+    return { parts, functionCalls, usage };
+  }
+
+  return {
+    model,
+    thinking: thinking ?? 'default',
+    // Streams one model turn. Returns the raw parts (to save in history), tool calls and token usage.
+    async generate(args) {
+      try {
+        return await attempt(args);
+      } catch (err) {
+        // A call that stalled BEFORE sending anything is safe to repeat once; one that stalled half-way is not
+        // (the customer has already seen part of the answer).
+        if (err instanceof LlmTimeoutError && !err.emitted) {
+          args.onStatus?.('The AI model did not respond. Trying once more…');
+          return attempt(args);
+        }
+        throw err;
+      }
     },
   };
 }

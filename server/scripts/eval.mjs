@@ -3,7 +3,7 @@
 //   npm run eval -- --limit 25 --rpm 12          (defaults)
 //   npm run eval -- --all                        (all 40 sample intents)
 //   npm run eval -- --ids 1,3,4                  (only these)
-//   npm run eval -- --resume                     (continue an interrupted run)
+//   npm run eval -- --resume                     (continue an interrupted run; re-runs intents lost to errors)
 //   npm run eval -- --no-custom                  (skip our 3 extra cases)
 import fs from 'node:fs';
 import { selectIntents, CUSTOM_INTENTS, judge, summarize, renderMarkdown } from './eval-lib.mjs';
@@ -138,7 +138,8 @@ async function main() {
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
   let results = [];
-  if (flag('resume') && fs.existsSync(RESULTS_JSON)) results = JSON.parse(fs.readFileSync(RESULTS_JSON, 'utf8'));
+  // --resume keeps finished results and re-runs any intent that was lost to an infrastructure error.
+  if (flag('resume') && fs.existsSync(RESULTS_JSON)) results = JSON.parse(fs.readFileSync(RESULTS_JSON, 'utf8')).filter((r) => r.verdict.status !== 'error');
   const done = new Set(results.map((r) => String(r.id)));
 
   console.log(`Evaluating ${plan.length} intents against ${BASE}  (about ${RPM} model requests/minute)\n`);

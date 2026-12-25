@@ -240,19 +240,37 @@ test('token usage is returned', async () => {
 // ---------- time limits ----------
 const never = () => new Promise(() => {}); // a call that never answers
 
-test('a model call that never starts answering is abandoned with a friendly error', async () => {
-  const ai = recordingAi([never]);
+test('a model call that never starts answering is abandoned with a friendly error (after one more try)', async () => {
+  const ai = recordingAi([never, never]);
   const llm = createGeminiLlm({ ai, timeoutMs: 40 });
   await assert.rejects(() => run(llm), (err) => err instanceof LlmTimeoutError && err instanceof LlmBusyError && /too long/.test(err.message));
+  assert.equal(ai.requests.length, 2);
   assert.ok(ai.requests[0].config.abortSignal.aborted); // and the request itself was cancelled
+});
+
+test('a silent stall is retried once and can succeed', async () => {
+  const ai = recordingAi([never, () => streamOf(chunk({ text: 'Hello' }))]);
+  const messages = [];
+  const out = await run(createGeminiLlm({ ai, timeoutMs: 40 }), { onStatus: (m) => messages.push(m) });
+  assert.equal(out.parts[0].text, 'Hello');
+  assert.equal(ai.requests.length, 2);
+  assert.match(messages[0], /Trying once more/);
+});
+
+test('a runaway answer is capped by the output-token limit', async () => {
+  const ai = recordingAi([() => streamOf(chunk({ text: 'ok' }))]);
+  await run(createGeminiLlm({ ai, maxOutputTokens: 777 }));
+  assert.equal(ai.requests[0].config.maxOutputTokens, 777);
 });
 
 test('a stream that stalls half-way is abandoned too', async () => {
   const stalled = (async function* () { yield chunk({ text: 'Let me ' }); await never(); })();
-  const llm = createGeminiLlm({ ai: recordingAi([() => stalled]), timeoutMs: 40 });
+  const ai = recordingAi([() => stalled, () => streamOf(chunk({ text: 'should never be asked' }))]);
+  const llm = createGeminiLlm({ ai, timeoutMs: 40 });
   const seen = [];
-  await assert.rejects(() => run(llm, { onText: (d) => seen.push(d) }), LlmTimeoutError);
+  await assert.rejects(() => run(llm, { onText: (d) => seen.push(d) }), (err) => err instanceof LlmTimeoutError && err.emitted === true);
   assert.deepEqual(seen, ['Let me ']);
+  assert.equal(ai.requests.length, 1); // no retry: the customer already saw part of the answer
 });
 
 test('time spent waiting out a rate limit does not count against the time limit', async () => {

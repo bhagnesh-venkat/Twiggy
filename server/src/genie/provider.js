@@ -11,8 +11,8 @@ export function getLlm() {
   cached ??= createGeminiLlm({
     apiKey: process.env.GEMINI_API_KEY,
     model: process.env.GEMINI_MODEL || DEFAULT_MODEL,
-    // 'low' = quick, tool-friendly reasoning. Set GEMINI_THINKING=default to use the model's own default.
-    thinking: process.env.GEMINI_THINKING || 'low',
+    // 'minimal' was the fastest setting in our speed test (npm run genie:check). Set GEMINI_THINKING=default to use the model's own default.
+    thinking: process.env.GEMINI_THINKING || 'minimal',
   });
   return cached;
 }
