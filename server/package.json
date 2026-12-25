@@ -10,7 +10,8 @@
     "start": "node src/index.js",
     "test": "node --test",
     "smoke": "node scripts/smoke.mjs",
-    "genie:check": "node scripts/genie-check.mjs"
+    "genie:check": "node scripts/genie-check.mjs",
+    "eval": "node scripts/eval.mjs"
   },
   "keywords": [],
   "author": "",

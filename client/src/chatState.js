@@ -10,19 +10,23 @@ export const uid = () => `m${Date.now().toString(36)}${(counter++).toString(36)}
 export function applyEvent(msg, event, data) {
   switch (event) {
     case 'text':
-      return { ...msg, text: msg.text + data.delta };
+      return { ...msg, text: msg.text + data.delta, status: '' };
     case 'tool_call':
-      return { ...msg, tools: [...msg.tools, { name: data.name, args: data.args, ok: null, summary: '' }] };
+      return { ...msg, status: '', tools: [...msg.tools, { name: data.name, args: data.args, ok: null, summary: '' }] };
     case 'tool_result': {
       const tools = [...msg.tools];
       for (let i = tools.length - 1; i >= 0; i--) {
         if (tools[i].name === data.name && tools[i].ok === null) {
-          tools[i] = { ...tools[i], ok: data.ok, summary: data.summary };
+          tools[i] = { ...tools[i], ok: data.ok, summary: data.summary, ms: data.ms };
           break;
         }
       }
       return { ...msg, tools };
     }
+    case 'status':
+      return { ...msg, status: data.message };
+    case 'timing':
+      return { ...msg, timing: data };
     case 'preview':
       return { ...msg, preview: data };
     case 'order':

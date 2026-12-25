@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildMcpServer } from '../src/mcp.js';
 import { createGeminiLlm, toGeminiTools, DEFAULT_MODEL } from '../src/genie/llm.js';
+import { buildSystemPrompt } from '../src/genie/prompt.js';
 
 const apiKey = process.env.GEMINI_API_KEY;
 if (!apiKey) {
@@ -56,6 +57,31 @@ try {
   console.log('   FAILED:', err.status ?? '', String(err.message).slice(0, 500));
   process.exitCode = 1;
 }
+// 3. How fast is each "thinking" setting? (Less thinking = quicker answers.)
+console.log('\n3. Speed test: the same realistic request with different thinking settings');
+const fakeUser = { name: 'Check', diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', address: 'Bengaluru city centre', budget: 500 };
+const results = [];
+for (const thinking of ['default', 'minimal', 'low', 'medium']) {
+  const test = createGeminiLlm({ apiKey, model, thinking });
+  const began = Date.now();
+  try {
+    const out = await test.generate({
+      system: buildSystemPrompt(fakeUser),
+      contents: [{ role: 'user', parts: [{ text: 'something spicy under 300 that arrives in 30 minutes, no peanuts' }] }],
+      tools,
+    });
+    const ms = Date.now() - began;
+    const picked = out.functionCalls[0]?.name ?? 'no tool call';
+    console.log(`   ${thinking.padEnd(8)} ${String(ms).padStart(5)} ms   thinking tokens: ${out.usage?.thoughtsTokens ?? 0}   first action: ${picked}`);
+    results.push({ thinking, ms, ok: Boolean(out.functionCalls[0]) });
+  } catch (err) {
+    console.log(`   ${thinking.padEnd(8)} FAILED: ${err.status ?? ''} ${String(err.message).slice(0, 160)}`);
+  }
+  await new Promise((r) => setTimeout(r, 2500)); // be gentle with the free-tier rate limit
+}
+const good = results.filter((r) => r.ok).sort((a, b) => a.ms - b.ms)[0];
+if (good) console.log(`\n   Fastest setting that works: ${good.thinking}. Set GEMINI_THINKING=${good.thinking} in server/.env (and on Vercel) to use it.`);
+
 await client.close();
 await server.close();
 process.exit(process.exitCode ?? 0);

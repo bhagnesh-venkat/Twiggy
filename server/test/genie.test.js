@@ -192,3 +192,47 @@ test('adapter does not retry real errors', async () => {
   await assert.rejects(() => llm.generate({ system: 's', contents: [], tools: [] }), /bad request/);
   assert.equal(ai.calls(), 1);
 });
+
+// ---------- thinking level, status messages, token usage ----------
+const recordingAi = (responders) => {
+  const requests = [];
+  let n = 0;
+  return { requests, models: { generateContentStream: async (req) => { requests.push(req); return responders[n++](); } } };
+};
+const run = (llm, extra = {}) => llm.generate({ system: 's', contents: [], tools: [], ...extra });
+
+test('the thinking level is sent when configured, and "default" sends nothing', async () => {
+  const ai = recordingAi([() => streamOf(chunk({ text: 'a' })), () => streamOf(chunk({ text: 'b' }))]);
+  await run(createGeminiLlm({ ai, thinking: 'low' }));
+  assert.equal(ai.requests[0].config.thinkingConfig.thinkingLevel, 'LOW');
+  const ai2 = recordingAi([() => streamOf(chunk({ text: 'a' }))]);
+  await run(createGeminiLlm({ ai: ai2, thinking: 'default' }));
+  assert.equal(ai2.requests[0].config.thinkingConfig, undefined);
+});
+
+test('a model that rejects the thinking setting is retried without it, and remembered', async () => {
+  const bad = Object.assign(new Error('Thinking level LOW is not supported by this model'), { status: 400 });
+  const ai = recordingAi([() => { throw bad; }, () => streamOf(chunk({ text: 'a' })), () => streamOf(chunk({ text: 'b' }))]);
+  const llm = createGeminiLlm({ ai, thinking: 'low', sleep: async () => {} });
+  const first = await run(llm);
+  assert.equal(first.parts[0].text, 'a');
+  assert.equal(ai.requests.length, 2);
+  assert.equal(ai.requests[1].config.thinkingConfig, undefined);
+  await run(llm);
+  assert.equal(ai.requests[2].config.thinkingConfig, undefined); // not sent again
+});
+
+test('the customer is told when the model is rate-limited', async () => {
+  const busy = Object.assign(new Error('quota. Please retry in 8s'), { status: 429 });
+  const ai = recordingAi([() => { throw busy; }, () => streamOf(chunk({ text: 'ok' }))]);
+  const messages = [];
+  await run(createGeminiLlm({ ai, sleep: async () => {} }), { onStatus: (m) => messages.push(m) });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /rate-limited.*8 s/);
+});
+
+test('token usage is returned', async () => {
+  const ai = recordingAi([() => streamOf({ ...chunk({ text: 'hi' }), usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 50, thoughtsTokenCount: 30 } })]);
+  const out = await run(createGeminiLlm({ ai }));
+  assert.deepEqual(out.usage, { promptTokens: 1000, outputTokens: 50, thoughtsTokens: 30 });
+});

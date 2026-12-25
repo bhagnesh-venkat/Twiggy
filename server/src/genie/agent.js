@@ -14,6 +14,13 @@ const SAVED_USER_TURNS = 30;
 
 // ---------- sessions (the conversation is kept on the server, per user) ----------
 export async function loadSession(user, sessionId) {
+  const started = Date.now();
+  const session = await loadSessionRow(user, sessionId);
+  session.loadMs = Date.now() - started;
+  return session;
+}
+
+async function loadSessionRow(user, sessionId) {
   if (sessionId) {
     const { rows } = await query('SELECT * FROM genie_sessions WHERE id = $1 AND user_id = $2', [sessionId, user.id]);
     if (!rows[0]) throw new CommerceError('SESSION_NOT_FOUND', 'Conversation not found.', 404);
@@ -94,6 +101,8 @@ async function executeTool(ctx, call) {
 
 // ---------- one customer message -> one streamed answer ----------
 export async function runTurn({ user, session, text, llm, emit }) {
+  const turnStart = Date.now();
+  const timing = { llm_ms: 0, tool_ms: 0, llm_calls: 0, tool_calls: 0, prompt_tokens: 0, output_tokens: 0, thoughts_tokens: 0 };
   const { contents, state } = session;
   emit('session', { session_id: session.id });
 
@@ -113,12 +122,19 @@ export async function runTurn({ user, session, text, llm, emit }) {
     let finished = false;
 
     for (let step = 0; step < MAX_STEPS && !finished; step++) {
+      const llmStart = Date.now();
       const result = await llm.generate({
         system,
         contents: trimHistory(contents),
         tools,
         onText: (delta) => emit('text', { delta }),
+        onStatus: (message) => emit('status', { message }),
       });
+      timing.llm_ms += Date.now() - llmStart;
+      timing.llm_calls += 1;
+      timing.prompt_tokens += result.usage?.promptTokens ?? 0;
+      timing.output_tokens += result.usage?.outputTokens ?? 0;
+      timing.thoughts_tokens += result.usage?.thoughtsTokens ?? 0;
 
       if (result.parts.length === 0) {
         say("Sorry, I could not come up with an answer. Could you rephrase that?");
@@ -131,9 +147,13 @@ export async function runTurn({ user, session, text, llm, emit }) {
       const responseParts = [];
       for (const call of result.functionCalls) {
         emit('tool_call', { name: call.name, args: call.args });
+        const toolStart = Date.now();
         const { ok, data } = await executeTool({ client: toolbox.client, state }, call);
+        const ms = Date.now() - toolStart;
+        timing.tool_ms += ms;
+        timing.tool_calls += 1;
         const summary = summarize(call.name, ok, data);
-        emit('tool_result', { name: call.name, ok, summary, data: clip(data) });
+        emit('tool_result', { name: call.name, ok, summary, ms, data: clip(data) });
         if (ok && call.name === 'preview_order') emit('preview', data);
         if (ok && call.name === 'place_order') emit('order', data);
         if (ok && ['add_to_cart', 'update_cart_item', 'clear_cart'].includes(call.name)) emit('cart', data);
@@ -159,6 +179,11 @@ export async function runTurn({ user, session, text, llm, emit }) {
     contents.push({ role: 'model', parts: [{ text: `(I could not finish that request: ${friendly})` }] });
   } finally {
     await toolbox.close().catch(() => {});
+    const saveStart = Date.now();
     await saveSession(session);
+    // Where did the time go? Shown under each reply and written to the server log.
+    const report = { ...timing, db_ms: (session.loadMs ?? 0) + (Date.now() - saveStart), total_ms: Date.now() - turnStart + (session.loadMs ?? 0), model: llm.model, thinking: llm.thinking };
+    console.log('[genie] turn', JSON.stringify(report));
+    emit('timing', report);
   }
 }

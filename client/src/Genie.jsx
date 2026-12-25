@@ -17,6 +17,10 @@ const SUGGESTIONS = [
 // The exact words of the confirm button. Genie's server only accepts a plain "yes" as a go-ahead.
 const CONFIRM_TEXT = 'Yes, place the order';
 
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
+const formatTiming = (t) =>
+  `${seconds(t.total_ms)} · AI ${seconds(t.llm_ms)} (${t.llm_calls} call${t.llm_calls === 1 ? '' : 's'}) · tools ${seconds(t.tool_ms)}`;
+
 function Message({ msg }) {
   if (msg.role === 'user') return <div className="msg user"><div className="bubble">{msg.text}</div></div>;
   const waiting = msg.streaming && !msg.text && msg.tools.length === 0;
@@ -25,9 +29,11 @@ function Message({ msg }) {
       <div className="bubble">
         <ToolTrace tools={msg.tools} />
         {waiting && <span className="typing" aria-label="Genie is thinking"><i /><i /><i /></span>}
+        {msg.status && <p className="muted small" role="status">{msg.status}</p>}
         {msg.text && <RichText text={msg.text} />}
         {msg.preview && <PreviewCard preview={msg.preview} />}
         {msg.error && <p className="error" role="alert">{msg.error}</p>}
+        {msg.timing && <p className="timing" title="Where the time went">{formatTiming(msg.timing)}</p>}
       </div>
     </div>
   );
@@ -92,7 +98,7 @@ export default function Genie({ user, onLogout }) {
         if (event === 'session') setSessionId(data.session_id);
         else if (event === 'cart') setCart(data);
         else if (event === 'preview') setPending(data);
-        else if (event === 'order') { setPending(null); refreshOrders(); }
+        else if (event === 'order') { setPending(null); setCart(null); refreshOrders(); } // the order emptied the cart
         else if (event === 'tool_result' && data.ok && CART_TOOLS.has(data.name)) setPending(null);
         update((msg) => applyEvent(msg, event, data));
       });

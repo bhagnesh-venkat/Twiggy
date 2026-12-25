@@ -58,3 +58,18 @@ test('cart tools are the ones that invalidate a preview', () => {
   assert.equal(CART_TOOLS.has('add_to_cart'), true);
   assert.equal(CART_TOOLS.has('place_order'), false);
 });
+
+test('status messages show while waiting and clear when real output arrives', () => {
+  let m = applyEvent(blank, 'status', { message: 'The AI model is rate-limited. Retrying in 8 s…' });
+  assert.match(m.status, /rate-limited/);
+  m = applyEvent(m, 'text', { delta: 'Hi' });
+  assert.equal(m.status, '');
+});
+
+test('timing is stored and tool durations are kept', () => {
+  let m = applyEvent(blank, 'tool_call', { name: 'view_cart', args: {} });
+  m = applyEvent(m, 'tool_result', { name: 'view_cart', ok: true, summary: 's', ms: 42 });
+  m = applyEvent(m, 'timing', { total_ms: 3100, llm_ms: 2800, tool_ms: 42, llm_calls: 2 });
+  assert.equal(m.tools[0].ms, 42);
+  assert.equal(m.timing.total_ms, 3100);
+});

@@ -105,3 +105,5 @@ label.check input { width: auto; }
   .demos { grid-template-columns: 1fr; }
   .chip { order: 3; width: 100%; }
 }
+
+.timing { margin: .5rem 0 0; font-size: 11.5px; color: var(--muted); }

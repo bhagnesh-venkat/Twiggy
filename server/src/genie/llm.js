@@ -50,7 +50,7 @@ function retryDelayMs(err, attempt) {
   return Math.min(seconds, 20) * 1000;
 }
 
-async function withRetry(call, { retries = 2, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+async function withRetry(call, { retries = 2, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onRetry } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await call();
@@ -58,29 +58,65 @@ async function withRetry(call, { retries = 2, sleep = (ms) => new Promise((r) =>
       const busy = err?.status === 429 || err?.status === 503;
       if (!busy) throw err;
       if (attempt >= retries) throw new LlmBusyError('The AI model is busy or rate-limited right now. Please try again in a minute.');
-      await sleep(retryDelayMs(err, attempt));
+      const delay = retryDelayMs(err, attempt);
+      onRetry?.(delay);
+      await sleep(delay);
     }
   }
 }
 
 export const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 
-export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new GoogleGenAI({ apiKey }), sleep } = {}) {
+export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new GoogleGenAI({ apiKey }), sleep, thinking } = {}) {
+  // "thinking" is how long the model reasons before answering: minimal | low | medium | high.
+  // Less thinking = faster replies. If a model rejects the setting, we drop it and carry on.
+  let thinkingAllowed = true;
+  const thinkingLevel = () =>
+    thinking && thinking !== 'default' && thinkingAllowed ? String(thinking).toUpperCase() : undefined;
+
   return {
     model,
-    // Streams one model turn. Returns the raw parts (to save in history) and any tool calls.
-    async generate({ system, contents, tools, onText }) {
-      const stream = await withRetry(
-        () => ai.models.generateContentStream({
+    thinking: thinking ?? 'default',
+    // Streams one model turn. Returns the raw parts (to save in history), tool calls and token usage.
+    async generate({ system, contents, tools, onText, onStatus }) {
+      const request = () =>
+        ai.models.generateContentStream({
           model,
           contents,
-          config: { systemInstruction: system, tools: tools.length ? [{ functionDeclarations: tools }] : undefined },
-        }),
-        { sleep }
-      );
+          config: {
+            systemInstruction: system,
+            ...(tools.length ? { tools: [{ functionDeclarations: tools }] } : {}),
+            ...(thinkingLevel() ? { thinkingConfig: { thinkingLevel: thinkingLevel() } } : {}),
+          },
+        });
+      const retryOptions = {
+        sleep,
+        onRetry: (ms) => onStatus?.(`The AI model is rate-limited. Retrying in ${Math.ceil(ms / 1000)} s…`),
+      };
+
+      let stream;
+      try {
+        stream = await withRetry(request, retryOptions);
+      } catch (err) {
+        if (thinkingLevel() && err?.status === 400 && /thinking/i.test(String(err.message))) {
+          thinkingAllowed = false; // this model does not accept the setting: stop sending it
+          stream = await withRetry(request, retryOptions);
+        } else {
+          throw err;
+        }
+      }
+
       const parts = [];
       const functionCalls = [];
+      let usage = {};
       for await (const chunk of stream) {
+        if (chunk.usageMetadata) {
+          usage = {
+            promptTokens: chunk.usageMetadata.promptTokenCount,
+            outputTokens: chunk.usageMetadata.candidatesTokenCount,
+            thoughtsTokens: chunk.usageMetadata.thoughtsTokenCount,
+          };
+        }
         for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
           if (part.thought) continue; // internal reasoning is never shown
           if (typeof part.text === 'string' && part.text) onText?.(part.text);
@@ -94,7 +130,7 @@ export function createGeminiLlm({ apiKey, model = DEFAULT_MODEL, ai = new Google
           }
         }
       }
-      return { parts, functionCalls };
+      return { parts, functionCalls, usage };
     },
   };
 }
