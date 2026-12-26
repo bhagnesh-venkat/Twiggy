@@ -145,13 +145,13 @@ cd server && npm run eval        # end-to-end evaluation of Genie (see below)
 
 | Metric | Result |
 |---|---|
-| Task success | **26/28** (93%) |
+| Task success | **27/27** (100%), plus 1 run(s) lost to infrastructure errors |
 | Constraint violations | **0** |
-| Avg tool calls per intent | 3.6 (6.1 model calls, 2.5 turns) |
-| Latency per turn | avg 5.4 s, median 4.1 s, p95 12.2 s |
-| Latency per intent | avg 13.3 s |
-| Tokens | 716,499 in / 8,856 out (thinking included) |
-| Cost | $0 on the free tier; paid-tier equivalent $0.1924 total, $0.0069 per intent (at $0.25/M in, $1.5/M out) |
+| Avg tool calls per intent | 3.6 (6.0 model calls, 2.5 turns) |
+| Latency per turn | avg 5.9 s, median 4.4 s, p95 15.6 s |
+| Latency per intent | avg 14.6 s |
+| Tokens | 710,858 in / 8,739 out (thinking included) |
+| Cost | $0 on the free tier; paid-tier equivalent $0.1908 total, $0.0068 per intent (at $0.25/M in, $1.5/M out) |
 <!-- EVAL:END -->
 
 **What the evaluation found, and what changed.** The first runs showed all completed conversations passing with zero violations, but a few turns took 45 to 234 seconds. The per-turn timing breakdown (`npm run eval:timings`) showed the time was the AI model, not the database or tools: occasional stalled model calls. Changes: a 12 second limit per model call, one automatic retry when nothing had been received yet, a cap on answer length so a runaway answer cannot stream for minutes, a 35 second budget per reply, and safer database connection settings. Stalled calls now fail fast with a clear message instead of hanging.

@@ -4,6 +4,7 @@
 //   npm run eval -- --all                        (all 40 sample intents)
 //   npm run eval -- --ids 1,3,4                  (only these)
 //   npm run eval -- --resume                     (continue an interrupted run; re-runs intents lost to errors)
+//   npm run eval -- --rerun 17,3                 (run just these again and keep every other saved result)
 //   npm run eval -- --no-custom                  (skip our 3 extra cases)
 import fs from 'node:fs';
 import { selectIntents, CUSTOM_INTENTS, judge, buildReport } from './eval-lib.mjs';
@@ -24,6 +25,7 @@ const RESULTS_MD = new URL('RESULTS.md', OUT_DIR);
 
 const data = (file) => JSON.parse(fs.readFileSync(new URL(`../data/${file}`, import.meta.url), 'utf8'));
 const dishes = new Map(data('dishes.json').map((d) => [d.id, d]));
+const byId = (a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- talking to the server ----------
@@ -134,12 +136,15 @@ async function main() {
   const all = data('intents.json');
   let samples = flag('all') ? all : selectIntents(all, LIMIT);
   if (value('ids', '')) { const ids = new Set(value('ids').split(',').map(Number)); samples = all.filter((i) => ids.has(i.id)); }
-  const plan = [...samples, ...(flag('no-custom') ? [] : CUSTOM_INTENTS)];
+  let plan = [...samples, ...(flag('no-custom') ? [] : CUSTOM_INTENTS)];
+  const rerun = value('rerun', '') ? new Set(value('rerun').split(',').map((s) => s.trim())) : null;
+  if (rerun) plan = [...all, ...CUSTOM_INTENTS].filter((i) => rerun.has(String(i.id)));
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
   let results = [];
   // --resume keeps finished results and re-runs any intent that was lost to an infrastructure error.
   if (flag('resume') && fs.existsSync(RESULTS_JSON)) results = JSON.parse(fs.readFileSync(RESULTS_JSON, 'utf8')).filter((r) => r.verdict.status !== 'error');
+  if (rerun) results = (fs.existsSync(RESULTS_JSON) ? JSON.parse(fs.readFileSync(RESULTS_JSON, 'utf8')) : []).filter((r) => !rerun.has(String(r.id)));
   const done = new Set(results.map((r) => String(r.id)));
 
   console.log(`Evaluating ${plan.length} intents against ${BASE}  (about ${RPM} model requests/minute)\n`);
@@ -156,6 +161,7 @@ async function main() {
     const verdict = judge(intent, obs, dishes);
     const result = { id: intent.id, intent, address: obs.address, base: BASE, turns: obs.turns, verdict, model: obs.turns.find((t) => t.timing)?.timing?.model, thinking: obs.turns.find((t) => t.timing)?.timing?.thinking };
     results.push(result);
+    results.sort(byId);
     fs.writeFileSync(RESULTS_JSON, JSON.stringify(results, null, 1));
     const tools = obs.turns.reduce((n, t) => n + t.tools.length, 0);
     const secs = (obs.turns.reduce((n, t) => n + t.wallMs, 0) / 1000).toFixed(1);

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { query } from './db.js';
 import { distanceKm, travelMinutes, etaMinutes } from './geo.js';
-import { dishBlockReason } from './rules.js';
+import { dishBlockReason, dishBlockDetail } from './rules.js';
 
 // ---------- Input rules for search (shared by REST now, MCP tools later) ----------
 // Query-string values arrive as text ("true", "300"), so accept both forms.
@@ -53,7 +53,10 @@ export async function searchRestaurants(user, filters) {
   const byRestaurant = new Map(candidates.map((r) => [r.id, []]));
   for (const d of dishes) byRestaurant.get(d.restaurant_id).push(d);
 
-  let hiddenBySafety = 0; // dishes that matched the search text but are unsafe for this user
+  // Dishes that matched everything the customer asked for but are unsafe for them (so Genie can explain an empty result).
+  let hiddenBySafety = 0;
+  let hiddenByDiet = 0;
+  const hiddenAllergens = new Set();
   const results = [];
 
   for (const r of candidates) {
@@ -62,21 +65,24 @@ export async function searchRestaurants(user, filters) {
     const matching = [];
 
     for (const d of byRestaurant.get(r.id)) {
-      const textMatch = !filters.query || has(d.name, filters.query);
-      if (!textMatch) continue;
-
-      // SAFETY FIRST: dishes this user must not eat never reach the results.
-      if (dishBlockReason(user, d, extra)) {
-        hiddenBySafety++;
-        continue;
-      }
-
+      // 1. Does the dish match what the customer asked for? (everything except safety)
+      if (filters.query && !has(d.name, filters.query)) continue;
       const eta = etaMinutes(d.prep_minutes, travel);
       if (filters.veg && d.veg_type !== 'veg') continue;
       if (filters.max_price !== undefined && d.price > filters.max_price) continue;
       if (filters.max_eta_minutes !== undefined && eta > filters.max_eta_minutes) continue;
       if (filters.min_spice !== undefined && d.spice_level < filters.min_spice) continue;
       if (filters.max_spice !== undefined && d.spice_level > filters.max_spice) continue;
+
+      // 2. SAFETY: a dish this customer must not eat never reaches the results. We remember why it was
+      // dropped, so an empty result can be explained ("everything Chinese here contains soy").
+      const block = dishBlockDetail(user, d, extra);
+      if (block) {
+        hiddenBySafety++;
+        if (block.kind === 'allergen') block.allergens.forEach((a) => hiddenAllergens.add(a));
+        else hiddenByDiet++;
+        continue;
+      }
 
       matching.push({
         id: d.id,
@@ -114,7 +120,9 @@ export async function searchRestaurants(user, filters) {
     results: results.slice(0, filters.limit),
     total_matches: results.length,
     // Lets the agent explain "I can't offer that: it contains your allergen".
-    hidden_by_safety: filters.query ? hiddenBySafety : undefined,
+    hidden_by_safety: hiddenBySafety,
+    ...(hiddenAllergens.size ? { hidden_allergens: [...hiddenAllergens].sort() } : {}),
+    ...(hiddenByDiet ? { hidden_by_diet: hiddenByDiet } : {}),
   };
 }
 

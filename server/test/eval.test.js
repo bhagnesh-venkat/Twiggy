@@ -182,3 +182,10 @@ test('buildReport returns a summary and markdown', () => {
   assert.equal(out.summary.passed, 1);
   assert.match(out.md, /Genie evaluation results/);
 });
+
+test('the real replies from the first evaluation run are judged fairly', () => {
+  // #10: names soy and explains the restriction -> good
+  assert.equal(givesAllergenReason("I couldn't find any Chinese restaurants that are soy-free. Since your profile specifically restricts soy, I cannot offer any Chinese options.", 'soy'), true);
+  // #17: only says "dietary restrictions" without naming the allergen -> not good enough
+  assert.equal(givesAllergenReason("I couldn't find any Chinese restaurants available in Pune currently that can accommodate your dietary restrictions. Would you like to try a different cuisine instead?", 'soy'), false);
+});

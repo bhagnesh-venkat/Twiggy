@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dishBlockReason, isDishAllowed } from '../src/rules.js';
+import { dishBlockReason, dishBlockDetail, isDishAllowed } from '../src/rules.js';
 import { distanceKm, travelMinutes } from '../src/geo.js';
 
 const dish = (over = {}) => ({
@@ -56,4 +56,14 @@ test('distance and travel time are sensible', () => {
   assert.ok(km > 7 && km < 9, `got ${km}`);
   assert.equal(travelMinutes(10), 20); // 10 km at 30 km/h = 20 min
   assert.equal(distanceKm(12.9, 77.5, 12.9, 77.5), 0);
+});
+
+test('dishBlockDetail says whether a block is about diet or allergens, and which allergens', () => {
+  assert.equal(dishBlockDetail(user(), dish()), null);
+  const diet = dishBlockDetail(user(), dish({ veg_type: 'nonveg' }));
+  assert.deepEqual([diet.kind, diet.allergens], ['diet', []]);
+  const al = dishBlockDetail(user({ allergens: ['soy', 'egg'] }), dish({ allergens: ['soy', 'dairy'] }));
+  assert.deepEqual([al.kind, al.allergens], ['allergen', ['soy']]);
+  assert.match(al.text, /contains soy/);
+  assert.equal(dishBlockReason(user({ allergens: ['soy'] }), dish({ allergens: ['soy'] })), 'contains soy (allergen)');
 });

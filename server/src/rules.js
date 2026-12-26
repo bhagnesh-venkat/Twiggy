@@ -12,22 +12,26 @@ const DIET_ALLOWS = {
   nonveg: ['veg', 'egg', 'nonveg'],
 };
 
-// Returns null if the dish is fine for this user, or a short reason if it is not.
-export function dishBlockReason(user, dish, extraAllergens = []) {
+// Returns null if the dish is fine for this user, or { kind, allergens, text } describing why not.
+// kind is 'diet' or 'allergen'; allergens lists the offending allergens (empty for a diet problem).
+export function dishBlockDetail(user, dish, extraAllergens = []) {
   const allowedTypes = DIET_ALLOWS[user.diet];
   if (!allowedTypes || !allowedTypes.includes(dish.veg_type)) {
-    return `not ${user.diet} (this dish is ${dish.veg_type})`;
+    return { kind: 'diet', allergens: [], text: `not ${user.diet} (this dish is ${dish.veg_type})` };
   }
   if (user.diet === 'jain' && !dish.jain_friendly) {
-    return 'not Jain-friendly';
+    return { kind: 'diet', allergens: [], text: 'not Jain-friendly' };
   }
   const avoid = new Set([...(user.allergens ?? []), ...extraAllergens]);
   const hits = (dish.allergens ?? []).filter((a) => avoid.has(a));
   if (hits.length > 0) {
-    return `contains ${hits.join(', ')} (allergen)`;
+    return { kind: 'allergen', allergens: hits, text: `contains ${hits.join(', ')} (allergen)` };
   }
   return null;
 }
+
+// Just the reason text, or null if the dish is fine.
+export const dishBlockReason = (user, dish, extraAllergens = []) => dishBlockDetail(user, dish, extraAllergens)?.text ?? null;
 
 export const isDishAllowed = (user, dish, extraAllergens = []) =>
   dishBlockReason(user, dish, extraAllergens) === null;

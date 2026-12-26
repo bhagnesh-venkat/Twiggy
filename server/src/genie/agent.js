@@ -59,7 +59,7 @@ const parseResult = (res) => {
 function summarize(name, ok, d) {
   if (!ok) return `${d.code ?? 'ERROR'}: ${d.error}`;
   switch (name) {
-    case 'search_restaurants': return `${d.total_matches ?? d.results.length} restaurant(s)` + (d.hidden_by_safety ? `, ${d.hidden_by_safety} hidden for safety` : '');
+    case 'search_restaurants': return `${d.total_matches ?? d.results.length} restaurant(s)` + (d.hidden_by_safety ? `, ${d.hidden_by_safety} hidden for safety${d.hidden_allergens ? ` (${d.hidden_allergens.join(', ')})` : ''}` : '');
     case 'get_menu': return `${d.dishes.length} dishes at ${d.restaurant.name}`;
     case 'add_to_cart': case 'update_cart_item': case 'clear_cart': case 'view_cart':
       return `cart: ${d.item_count} item(s), Rs ${d.subtotal}`;

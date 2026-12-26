@@ -52,6 +52,8 @@ const searchOut = {
   })),
   total_matches: z.number().optional(),
   hidden_by_safety: z.number().optional(),
+  hidden_allergens: z.array(z.string()).optional(),
+  hidden_by_diet: z.number().optional(),
 };
 
 const menuOut = {
@@ -120,7 +122,7 @@ export function buildMcpServer(user) {
       "The customer's diet and allergens are enforced automatically: unsafe dishes are never returned. " +
       'Translate the request into filters (price is per dish; ETA = kitchen prep + travel). ' +
       'Each restaurant comes with its best matching dishes and their ETA in minutes. ' +
-      'If hidden_by_safety is above 0, matching dishes exist but are unsafe for this customer: say so and offer alternatives.',
+      'hidden_by_safety counts dishes that matched the request but are unsafe for this customer; hidden_allergens names the allergens responsible. When the results are empty and hidden_by_safety is above 0, the dishes exist but are unsafe: tell the customer which allergen (or their diet) is the reason, then offer alternatives.',
     inputSchema: {
       query: z.string().optional().describe('Words to look for in dish names, e.g. "biryani", "paneer".'),
       cuisine: z.string().optional().describe('Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian or Street Food.'),
