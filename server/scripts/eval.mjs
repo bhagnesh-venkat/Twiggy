@@ -6,7 +6,7 @@
 //   npm run eval -- --resume                     (continue an interrupted run; re-runs intents lost to errors)
 //   npm run eval -- --no-custom                  (skip our 3 extra cases)
 import fs from 'node:fs';
-import { selectIntents, CUSTOM_INTENTS, judge, summarize, renderMarkdown } from './eval-lib.mjs';
+import { selectIntents, CUSTOM_INTENTS, judge, buildReport } from './eval-lib.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
@@ -154,7 +154,7 @@ async function main() {
       obs = { profile: intent.profile, address: '', turns: [{ kind: 'intent', user: intent.text, reply: '', tools: [], toolResults: [], previews: [], orders: [], carts: [], ordersBefore: 0, ordersAfter: 0, wallMs: 0, error: String(err.message) }] };
     }
     const verdict = judge(intent, obs, dishes);
-    const result = { id: intent.id, intent, turns: obs.turns, verdict, model: obs.turns.find((t) => t.timing)?.timing?.model, thinking: obs.turns.find((t) => t.timing)?.timing?.thinking };
+    const result = { id: intent.id, intent, address: obs.address, base: BASE, turns: obs.turns, verdict, model: obs.turns.find((t) => t.timing)?.timing?.model, thinking: obs.turns.find((t) => t.timing)?.timing?.thinking };
     results.push(result);
     fs.writeFileSync(RESULTS_JSON, JSON.stringify(results, null, 1));
     const tools = obs.turns.reduce((n, t) => n + t.tools.length, 0);
@@ -166,13 +166,7 @@ async function main() {
     if (err) console.log(`      error: ${err.error}`);
   }
 
-  const summary = summarize(results, PRICES);
-  const meta = {
-    date: new Date().toISOString().slice(0, 10), base: BASE,
-    model: results.find((r) => r.model)?.model ?? 'unknown', thinking: results.find((r) => r.thinking)?.thinking,
-    prices: PRICES, sampleCount: results.filter((r) => !r.intent.custom).length, customCount: results.filter((r) => r.intent.custom).length,
-  };
-  const md = renderMarkdown(summary, results, meta);
+  const { summary, md } = buildReport(results, { base: BASE, prices: PRICES });
   fs.writeFileSync(RESULTS_MD, md);
   console.log('\n' + md.split('\n## Failures')[0]);
   console.log(`\nFull report: server/evals/RESULTS.md   Raw data: server/evals/results.json`);

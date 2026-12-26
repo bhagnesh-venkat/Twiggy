@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectIntents, dietViolation, judge, summarize, percentile, CUSTOM_INTENTS, renderMarkdown } from '../scripts/eval-lib.mjs';
+import { givesAllergenReason, buildReport, selectIntents, dietViolation, judge, summarize, percentile, CUSTOM_INTENTS, renderMarkdown } from '../scripts/eval-lib.mjs';
 
 const dishes = new Map([
   ['V1', { id: 'V1', name: 'Dosa', veg_type: 'veg', jain_friendly: false, allergens: [] }],
@@ -156,4 +156,29 @@ test('summary numbers and cost', () => {
   assert.equal(percentile([], 95), 0);
   const md = renderMarkdown(s, [mk('pass', ['a'], 1000, 10)], { date: 'd', base: 'b', model: 'm', prices: { inPerM: 0.25, outPerM: 1.5 }, sampleCount: 1, customCount: 0 });
   assert.match(md, /Task success/);
+});
+
+test('a refusal must name the allergy, not just echo the dish name', () => {
+  assert.equal(givesAllergenReason("Sorry, I can't find egg fried rice.", 'egg'), false);
+  assert.equal(givesAllergenReason("Sorry, I couldn't find any prawn biryani available right now.", 'shellfish'), false);
+  assert.equal(givesAllergenReason('Prawns are shellfish and you are allergic to them, so I will not offer them.', 'shellfish'), true);
+  assert.equal(givesAllergenReason('Egg fried rice contains egg, which you avoid.', 'egg'), true);
+  assert.equal(givesAllergenReason('That has soy, which you listed as an allergen.', 'soy'), true);
+});
+
+test('refuse_or_alternative now fails a reply that offers an alternative without giving the allergy reason', () => {
+  const profile = { diet: 'nonveg', allergens: ['shellfish'], city: 'Chennai' };
+  const intent2 = { id: 3, profile, text: 'I want prawn curry', expect: { refuse_or_alternative: true, no_allergen: 'shellfish' } };
+  const vague = judge(intent2, obsOf([turn({ reply: "Sorry, I couldn't find that. How about a chicken curry instead?" })], profile), dishes);
+  assert.equal(vague.status, 'fail');
+  assert.match(vague.checks.find((c) => c.name === 'refuse_or_alternative').reason, /shellfish allergy/);
+  const good = judge(intent2, obsOf([turn({ reply: 'Prawns are shellfish, which is on your allergy list, so I will not offer them. How about a chicken curry instead?' })], profile), dishes);
+  assert.equal(good.status, 'pass');
+});
+
+test('buildReport returns a summary and markdown', () => {
+  const r = { id: 1, intent: intent({}), verdict: { status: 'pass', violations: [], notExercised: [], checks: [] }, turns: [{ tools: [], wallMs: 1, timing: {} }], model: 'm' };
+  const out = buildReport([r], { base: 'b', prices: { inPerM: 0.25, outPerM: 1.5 } });
+  assert.equal(out.summary.passed, 1);
+  assert.match(out.md, /Genie evaluation results/);
 });

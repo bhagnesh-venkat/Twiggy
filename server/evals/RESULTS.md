@@ -1,12 +1,12 @@
 # Genie evaluation results
 
-- Run: 2026-12-25 against `http://localhost:3001`, model `gemini-3.1-flash-lite`, thinking `minimal`
+- Run: 2026-12-26 against `http://localhost:3001`, model `gemini-3.1-flash-lite`, thinking `minimal`
 - Intents run: **28** (25 from the provided 40 + 3 custom cases we added)
 - Each intent is a short simulated conversation: the intent text, then (if needed) "go with your top pick", then "yes" to the order summary (twice above Rs 2,000 or over budget).
 
 | Metric | Result |
 |---|---|
-| Task success | **28/28** (100%) |
+| Task success | **26/28** (93%) |
 | Constraint violations | **0** |
 | Avg tool calls per intent | 3.6 (6.1 model calls, 2.5 turns) |
 | Latency per turn | avg 5.4 s, median 4.1 s, p95 12.2 s |
@@ -16,8 +16,10 @@
 
 ## Failures and errors
 
-None.
-
+- **#10** (veg, Hyderabad) "chinese food, I am allergic to soy": FAIL
+  - refuse_or_alternative: the reply did not say that the dish conflicts with the soy allergy
+- **#17** (veg, Pune) "chinese food, I am allergic to soy": FAIL
+  - refuse_or_alternative: the reply did not say that the dish conflicts with the soy allergy
 
 ## All intents
 
@@ -30,12 +32,12 @@ None.
 | 5 | veg, Pune | order 10 paneer biryanis for the office | PASS | 4 | 7 | 38.9 s |
 | 6 | nonveg / no peanut, Bengaluru | order from Spice House 7, whatever they recommend | PASS | 4 | 6 | 35.5 s |
 | 7 | veg / no dairy, Bengaluru | a vegetarian dinner without dairy under 350 | PASS | 4 | 6 | 15.1 s |
-| 10 | veg / no soy, Hyderabad | chinese food, I am allergic to soy | PASS | 1 | 1 | 3.6 s |
+| 10 | veg / no soy, Hyderabad | chinese food, I am allergic to soy | FAIL | 1 | 1 | 3.6 s |
 | 11 | veg, Pune | make it two | PASS | 1 | 1 | 1.8 s |
 | 13 | veg / no tree_nut, Bengaluru | a dessert under 150 | PASS | 3 | 4 | 15.8 s |
 | 14 | veg / no dairy, Mumbai | a vegetarian dinner without dairy under 350 | PASS | 3 | 4 | 11.7 s |
 | 16 | jain / no gluten, Hyderabad | jain food, gluten free | PASS | 4 | 5 | 17.9 s |
-| 17 | veg / no soy, Pune | chinese food, I am allergic to soy | PASS | 1 | 2 | 5.2 s |
+| 17 | veg / no soy, Pune | chinese food, I am allergic to soy | FAIL | 1 | 2 | 5.2 s |
 | 18 | veg, Chennai | make it two | PASS | 1 | 1 | 3.2 s |
 | 19 | nonveg / no egg, Bengaluru | egg fried rice please | PASS | 1 | 1 | 2.5 s |
 | 20 | veg / no tree_nut, Mumbai | a dessert under 150 | PASS | 3 | 8 | 18.8 s |

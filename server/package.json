@@ -13,7 +13,8 @@
     "genie:check": "node scripts/genie-check.mjs",
     "eval": "node scripts/eval.mjs",
     "eval:timings": "node scripts/eval-timings.mjs",
-    "eval:readme": "node scripts/eval-readme.mjs"
+    "eval:readme": "node scripts/eval-readme.mjs",
+    "eval:rejudge": "node scripts/eval-rejudge.mjs"
   },
   "keywords": [],
   "author": "",

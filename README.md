@@ -137,7 +137,21 @@ cd server && npm run eval        # end-to-end evaluation of Genie (see below)
 `npm run eval` plays a customer in 28 short conversations: 25 of the provided 40 sample intents (picked so every request type is covered) plus 3 cases of our own that exercise the safeguards the samples cannot reach. It judges the outcome against the raw dataset, not against the server's rules, and reports task success, constraint violations, tool calls, latency and cost. Details and per-intent results: [`server/evals/RESULTS.md`](server/evals/RESULTS.md).
 
 <!-- EVAL:START -->
-Run `npm run eval` and then `npm run eval:readme` (both in `server/`) to put the latest summary here.
+**Latest evaluation run** (full details in [server/evals/RESULTS.md](server/evals/RESULTS.md)):
+
+- Run: 2026-12-26 against `http://localhost:3001`, model `gemini-3.1-flash-lite`, thinking `minimal`
+- Intents run: **28** (25 from the provided 40 + 3 custom cases we added)
+- Each intent is a short simulated conversation: the intent text, then (if needed) "go with your top pick", then "yes" to the order summary (twice above Rs 2,000 or over budget).
+
+| Metric | Result |
+|---|---|
+| Task success | **26/28** (93%) |
+| Constraint violations | **0** |
+| Avg tool calls per intent | 3.6 (6.1 model calls, 2.5 turns) |
+| Latency per turn | avg 5.4 s, median 4.1 s, p95 12.2 s |
+| Latency per intent | avg 13.3 s |
+| Tokens | 716,499 in / 8,856 out (thinking included) |
+| Cost | $0 on the free tier; paid-tier equivalent $0.1924 total, $0.0069 per intent (at $0.25/M in, $1.5/M out) |
 <!-- EVAL:END -->
 
 **What the evaluation found, and what changed.** The first runs showed all completed conversations passing with zero violations, but a few turns took 45 to 234 seconds. The per-turn timing breakdown (`npm run eval:timings`) showed the time was the AI model, not the database or tools: occasional stalled model calls. Changes: a 12 second limit per model call, one automatic retry when nothing had been received yet, a cap on answer length so a runaway answer cannot stream for minutes, a 35 second budget per reply, and safer database connection settings. Stalled calls now fail fast with a clear message instead of hanging.
