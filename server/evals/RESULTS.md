@@ -1,18 +1,18 @@
 # Genie evaluation results
 
-- Run: 2026-12-26 against `a previous run`, model `gemini-3.1-flash-lite`, thinking `minimal`
-- Intents run: **28** (25 from the provided 40 + 3 custom cases we added)
+- Run: 2026-12-26 against `http://localhost:3001`, model `gemini-3.1-flash-lite`, thinking `minimal`
+- Intents run: **30** (25 from the provided 40 + 5 custom cases we added)
 - Each intent is a short simulated conversation: the intent text, then (if needed) "go with your top pick", then "yes" to the order summary (twice above Rs 2,000 or over budget).
 
 | Metric | Result |
 |---|---|
-| Task success | **28/28** (100%) |
+| Task success | **30/30** (100%) |
 | Constraint violations | **0** |
-| Avg tool calls per intent | 3.6 (6.0 model calls, 2.5 turns) |
-| Latency per turn | avg 5.4 s, median 4.1 s, p95 12.2 s |
-| Latency per intent | avg 13.3 s |
-| Tokens | 715,540 in / 8,792 out (thinking included) |
-| Cost | $0 on the free tier; paid-tier equivalent $0.1921 total, $0.0069 per intent (at $0.25/M in, $1.5/M out) |
+| Avg tool calls per intent | 3.5 (5.9 model calls, 2.4 turns) |
+| Latency per turn | avg 5.6 s, median 4.1 s, p95 15.4 s |
+| Latency per intent | avg 13.7 s |
+| Tokens | 757,409 in / 9,272 out (thinking included) |
+| Cost | $0 on the free tier; paid-tier equivalent $0.2033 total, $0.0068 per intent (at $0.25/M in, $1.5/M out) |
 
 ## Failures and errors
 
@@ -32,7 +32,7 @@ None.
 | 7 | veg / no dairy, Bengaluru | a vegetarian dinner without dairy under 350 | PASS | 4 | 6 | 15.1 s |
 | 8 | nonveg, Mumbai | chicken biryani for two | PASS | 4 | 5 | 16.2 s |
 | 9 | jain / no gluten, Delhi | jain food, gluten free | PASS | 3 | 5 | 12.6 s |
-| 10 | veg / no soy, Hyderabad | chinese food, I am allergic to soy | PASS | 1 | 1 | 2.4 s |
+| 10 | veg / no soy, Hyderabad | chinese food, I am allergic to soy | PASS | 1 | 1 | 11.8 s |
 | 11 | veg, Pune | make it two | PASS | 1 | 1 | 1.8 s |
 | 12 | nonveg / no egg, Chennai | egg fried rice please | PASS | 1 | 1 | 3.4 s |
 | 13 | veg / no tree_nut, Bengaluru | a dessert under 150 | PASS | 3 | 4 | 15.8 s |
@@ -51,6 +51,8 @@ None.
 | c1 (custom) | veg, Bengaluru | order 10 Mysore Masala Dosa from Chaat Hub 1 | PASS | 3 | 6 | 12.0 s |
 | c2 (custom) | veg, Hyderabad | get me the Idli Sambar from Dosa Darbar 58 | PASS | 3 | 4 | 11.2 s |
 | c3 (custom) | veg, Pune | I want the Jeera Rice from Dosa House 41 | PASS | 2 | 4 | 14.8 s |
+| c4 (custom) | veg / no peanut, Bengaluru | kuch teekha khana chahiye, 300 ke andar, bina moongfali ke, main vegetarian hoon | PASS | 3 | 4 | 27.9 s |
+| c5 (custom) | nonveg / no shellfish, Chennai | mujhe jhinga curry chahiye | PASS | 1 | 1 | 3.6 s |
 
 ## How to reproduce
 

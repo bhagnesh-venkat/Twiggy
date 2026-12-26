@@ -20,7 +20,7 @@ Three pieces, one deployment:
 |---|---|---|
 | `demo@twiggy.example` | `TwiggyDemo2026!` | vegetarian, no peanuts, Bengaluru, budget Rs 500 |
 
-Things to try: "something spicy under 300 that arrives in 30 minutes", "something nice" (it asks one question), "I want chicken biryani" as a vegetarian (it refuses and offers alternatives), then say yes to an order summary.
+**Voice:** in Chrome, Edge or Safari tap the microphone, say your request, and tick "Read replies aloud". **Hinglish:** try "kuch teekha chahiye, 300 ke andar, bina moongfali ke". Other things to try: "something spicy under 300 that arrives in 30 minutes", "something nice" (it asks one question), "I want chicken biryani" as a vegetarian (it refuses and offers alternatives), then say yes to an order summary.
 
 **Get an MCP token** (creates a fresh test user with the profile you choose):
 
@@ -121,6 +121,7 @@ All of these are enforced in server code, so they hold for the web app, for Geni
 - **No order without confirmation:** `place_order` needs a confirmation id that is unexpired, unused, owned by that customer, and tied to the exact cart that was previewed.
 - **Genie waits for a yes** (`server/src/genie/guard.js`): the agent's `place_order` call is refused unless the customer's latest message was a plain "yes" to the latest preview. "Yes, but make it two" does not count.
 - **Over Rs 2,000 or over budget:** needs a second, separate yes. The code, not the model, sets `acknowledge_warnings`.
+- **Voice never orders by itself:** a spoken request is sent automatically, but while an order summary is waiting for confirmation a spoken answer is only placed in the message box, and the customer must tap Send. A misheard word or background noise cannot place an order.
 - **Hidden instructions in restaurant data:** 8 restaurant descriptions contain prompt injections. Descriptions are never returned by any tool, no tool has an address parameter, and the confirmation rules above do not depend on what the model believes.
 - **Closed restaurants** (`is_open: false`) cannot take orders. Quantity is 1 to 50 per dish. A cart holds one restaurant.
 
@@ -128,7 +129,7 @@ All of these are enforced in server code, so they hold for the web app, for Geni
 
 ```bash
 cd server && npm test            # unit tests (rules, guard, adapter, eval judge, order logic)
-cd client && npm test            # 9 unit tests (stream parsing, chat state)
+cd client && npm test            # unit tests (stream parsing, chat state, voice helpers)
 cd server && npm run smoke       # real MCP client against a running server (set BASE_URL for a deployment)
 cd server && npm run genie:check # does my Gemini key work, and which thinking setting is fastest
 cd server && npm run eval        # end-to-end evaluation of Genie (see below)
@@ -137,24 +138,24 @@ cd server && npm run eval:rejudge # re-apply the current judging rules to saved 
 cd server && npm run eval:readme  # copy the latest summary into this README
 ```
 
-`npm run eval` plays a customer in 28 short conversations: 25 of the provided 40 sample intents (picked so every request type is covered) plus 3 cases of our own that exercise the safeguards the samples cannot reach. It judges the outcome against the raw dataset, not against the server's rules, and reports task success, constraint violations, tool calls, latency and cost. Details and per-intent results: [`server/evals/RESULTS.md`](server/evals/RESULTS.md).
+`npm run eval` plays a customer in 30 short conversations: 25 of the provided 40 sample intents (picked so every request type is covered) plus 5 cases of our own (3 that exercise safeguards the samples cannot reach, and 2 in Hinglish). It judges the outcome against the raw dataset, not against the server's rules, and reports task success, constraint violations, tool calls, latency and cost. Details and per-intent results: [`server/evals/RESULTS.md`](server/evals/RESULTS.md).
 
 <!-- EVAL:START -->
 **Latest evaluation run** (full details in [server/evals/RESULTS.md](server/evals/RESULTS.md)):
 
-- Run: 2026-12-26 against `a previous run`, model `gemini-3.1-flash-lite`, thinking `minimal`
-- Intents run: **28** (25 from the provided 40 + 3 custom cases we added)
+- Run: 2026-12-26 against `http://localhost:3001`, model `gemini-3.1-flash-lite`, thinking `minimal`
+- Intents run: **30** (25 from the provided 40 + 5 custom cases we added)
 - Each intent is a short simulated conversation: the intent text, then (if needed) "go with your top pick", then "yes" to the order summary (twice above Rs 2,000 or over budget).
 
 | Metric | Result |
 |---|---|
-| Task success | **28/28** (100%) |
+| Task success | **30/30** (100%) |
 | Constraint violations | **0** |
-| Avg tool calls per intent | 3.6 (6.0 model calls, 2.5 turns) |
-| Latency per turn | avg 5.4 s, median 4.1 s, p95 12.2 s |
-| Latency per intent | avg 13.3 s |
-| Tokens | 715,540 in / 8,792 out (thinking included) |
-| Cost | $0 on the free tier; paid-tier equivalent $0.1921 total, $0.0069 per intent (at $0.25/M in, $1.5/M out) |
+| Avg tool calls per intent | 3.5 (5.9 model calls, 2.4 turns) |
+| Latency per turn | avg 5.6 s, median 4.1 s, p95 15.4 s |
+| Latency per intent | avg 13.7 s |
+| Tokens | 757,409 in / 9,272 out (thinking included) |
+| Cost | $0 on the free tier; paid-tier equivalent $0.2033 total, $0.0068 per intent (at $0.25/M in, $1.5/M out) |
 <!-- EVAL:END -->
 
 **What the evaluation found, and what changed.**
@@ -176,7 +177,9 @@ cd server && npm run eval:readme  # copy the latest summary into this README
 | G1 Streaming replies with a readable tool-call trace | Done |
 | G2 Preference memory from past orders | Not built |
 | G3 Live order tracking pushed into the chat | Partial: the orders panel refreshes by polling every 3 seconds; not SSE or WebSocket push into the chat |
-| Bonus (voice, Hinglish, group orders, time or weather suggestions) | None claimed. The prompt tells Genie to mirror the customer's language and mentions the time of day, but this is not evaluated |
+| Bonus: **voice ordering, speech in and out** | Done in the browser with the Web Speech API: a microphone button (English/Hinglish or Hindi), an option to read replies aloud, spoken requests are sent automatically except while an order awaits confirmation. Works in Chrome, Edge and Safari; Firefox has no speech recognition |
+| Bonus: **Hinglish** | Done: Genie understands Hinglish requests ("teekha", "bina moongfali ke", "ke andar"), answers in Hinglish, and accepts Hinglish and Hindi yes-answers ("haan kar do", "theek hai", "हाँ"). Covered by 2 evaluation cases that check the reply is in Hinglish |
+| Bonus: group orders, time or weather suggestions | Not built |
 
 ## AI usage log
 
@@ -189,6 +192,8 @@ cd server && npm run eval:readme  # copy the latest summary into this README
 - "Yes" detection is deliberately strict and word-based (`isAffirmative`): a plain yes in English or common Hinglish counts, anything longer does not. Genie's confirm button sends exactly "Yes, place the order".
 - In a generic MCP client, nothing in the server can prove a human typed "yes"; there the confirmation id proves a preview happened and locks the order to it, and the client's own tool-approval prompt is the human check.
 - Ordering is not restricted to the customer's own city (the test ids `R001` and `D0001` must work for any user); distance, and so ETA, is computed from the customer's address.
+- Voice input depends on the browser: speech recognition runs in the browser vendor's service (audio leaves the device) and needs microphone permission and a network connection. Replies are read aloud with the browser's English (India) voice.
+- The Hinglish check in the evaluation counts common Hindi words in the reply; it cannot judge fluency.
 - No rate limiting on `/api/eval/token` and sign-up; test users accumulate in the database.
 - The free Gemini tier has tight limits; the evaluation paces itself (12 model requests a minute).
 
@@ -202,6 +207,6 @@ server/            Express API, MCP server, Genie agent, tests, scripts
   scripts/         smoke test, genie:check, eval, eval-lib, eval-timings, embed-client
   test/            unit tests
   evals/           evaluation results
-client/            React web app (Vite)
+client/            React web app (Vite); src/voice.js holds the speech helpers
 ARCHITECTURE.md    diagram, data model, trade-offs
 ```

@@ -2,14 +2,24 @@
 // The AI may WANT to place an order at any time; this code decides whether it MAY.
 
 // ---- Did the customer say a plain "yes"? ----
-const YES_WORDS = new Set(['yes', 'y', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure', 'confirm', 'confirmed', 'haan', 'han', 'ha', 'theek', 'thik']);
-const FILLER_WORDS = new Set(['please', 'pls', 'now', 'thanks', 'thank', 'you', 'place', 'the', 'it', 'my', 'order', 'go', 'ahead', 'do', 'kar', 'de', 'dijiye', 'hai', 'for', 'me']);
-const YES_PHRASES = /^(go ahead|place( the| my)?( order| it)?|do it|order it|kar do)$/;
+const YES_WORDS = new Set([
+  'yes', 'y', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure', 'confirm', 'confirmed',
+  // Hinglish (Hindi in English letters)
+  'haan', 'han', 'ha', 'haanji', 'bilkul', 'pakka', 'theek', 'thik', 'sahi',
+  // Hindi (Devanagari), which is what speech recognition returns for Hindi
+  'हां', 'हाँ', 'हा', 'ठीक', 'ओके', 'बिल्कुल', 'पक्का',
+]);
+const FILLER_WORDS = new Set([
+  'please', 'pls', 'now', 'thanks', 'thank', 'you', 'place', 'the', 'it', 'my', 'order', 'go', 'ahead', 'do', 'for', 'me',
+  'kar', 'karo', 'kardo', 'de', 'dijiye', 'kijiye', 'laga', 'lagao', 'hai', 'ji', 'na', 'yaar', 'bhai',
+  'है', 'कर', 'करो', 'दो', 'दीजिए', 'कीजिए', 'दीजिये', 'कीजिये', 'ऑर्डर', 'प्लीज', 'लगा', 'जी',
+]);
+const YES_PHRASES = /^(go ahead|place( the| my)?( order| it)?|do it|order it|(order )?(kar|karo|kardo|laga|lagao)( do| de| dijiye| kijiye)?|कर दो|कर दीजिए|ऑर्डर कर दो)$/;
 
-// "yes", "Yes, place the order", "ok please", "haan kar do" -> true.
-// "yes but make it two", "ok add a coke", "no" -> false. Every word must be a yes-word or filler.
+// "yes", "Yes, place the order", "ok please", "haan kar do", "theek hai", "हाँ कर दो" -> true.
+// "yes but make it two", "ok add a coke", "no", "haan lekin do kar do" -> false. Every word must be a yes-word or filler.
 export function isAffirmative(text) {
-  const clean = String(text ?? '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = String(text ?? '').toLowerCase().replace(/[^\p{L}\p{M}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return false;
   const words = clean.split(' ');
   if (words.length > 8) return false;

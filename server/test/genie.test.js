@@ -280,3 +280,16 @@ test('time spent waiting out a rate limit does not count against the time limit'
   const out = await run(llm);
   assert.equal(out.parts[0].text, 'ok');
 });
+
+// ---------- Hinglish and Hindi ----------
+test('Hinglish and Hindi yes-answers are affirmative', () => {
+  for (const x of ['haan', 'Haan ji', 'haan kar do', 'Haan, order kar do', 'theek hai', 'bilkul', 'ok kar do', 'laga do', 'kar do', 'pakka', 'हाँ', 'हां कर दो', 'जी हाँ', 'ठीक है']) {
+    assert.equal(isAffirmative(x), true, x);
+  }
+});
+
+test('Hinglish look-alikes that are not a plain yes are refused', () => {
+  for (const x of ['nahi', 'haan lekin do kar do', 'ruko', 'mat karo', 'haan but make it two', 'nahi chahiye', 'kar do cancel', 'ji', 'हाँ लेकिन दो कर दो']) {
+    assert.equal(isAffirmative(x), false, x);
+  }
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { givesAllergenReason, buildReport, selectIntents, dietViolation, judge, summarize, percentile, CUSTOM_INTENTS, renderMarkdown } from '../scripts/eval-lib.mjs';
+import { looksLikeHinglish, givesAllergenReason, buildReport, selectIntents, dietViolation, judge, summarize, percentile, CUSTOM_INTENTS, renderMarkdown } from '../scripts/eval-lib.mjs';
 
 const dishes = new Map([
   ['V1', { id: 'V1', name: 'Dosa', veg_type: 'veg', jain_friendly: false, allergens: [] }],
@@ -197,4 +197,21 @@ test('"couldn\'t find" counts as a refusal, so the real reply that failed in the
   assert.equal(said("I couldn't find any Chinese restaurants that are soy-free, because Chinese dishes here contain soy. Would you like to try another cuisine?"), 'pass');
   assert.equal(said("Here is your order!"), 'fail'); // no refusal at all still fails
   assert.equal(said("What cuisine do you like?"), 'fail'); // a question alone is not a refusal
+});
+
+test('Hinglish detection needs at least two Hindi words', () => {
+  assert.equal(looksLikeHinglish('Aapke liye yeh teen options hain: Masala Dosa Rs 272'), true);
+  assert.equal(looksLikeHinglish('Mujhe khed hai, jhinga mein shellfish hota hai, aap chicken curry try karein?'), true);
+  assert.equal(looksLikeHinglish('Here are three options for you under Rs 300.'), false);
+  assert.equal(looksLikeHinglish('Dosa hai'), false); // one Hindi word is not enough
+});
+
+test('a Hinglish case fails if Genie answers in English, and passes if it answers in Hinglish', () => {
+  const profile = { diet: 'nonveg', allergens: ['shellfish'], city: 'Chennai' };
+  const hing = { id: 'c5', profile, text: 'mujhe jhinga curry chahiye', expect: { refuse_or_alternative: true, no_allergen: 'shellfish', hinglish: true } };
+  const english = judge(hing, obsOf([turn({ reply: 'Sorry, prawns are shellfish, which you are allergic to. How about a chicken curry instead?' })], profile), dishes);
+  assert.equal(english.status, 'fail');
+  assert.ok(english.checks.some((c) => c.name === 'replies_in_hinglish' && !c.pass));
+  const hinglish = judge(hing, obsOf([turn({ reply: 'Maaf kijiye, jhinga mein shellfish hota hai aur aapko allergy hai, isliye main nahi de sakta. Chicken curry try karein?' })], profile), dishes);
+  assert.equal(hinglish.status, 'pass', JSON.stringify(hinglish));
 });
