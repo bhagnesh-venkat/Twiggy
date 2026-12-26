@@ -82,6 +82,7 @@ export async function previewOrder(user) {
 export async function placeOrder(user, confirmationId, { acknowledge_warnings = false } = {}) {
   const orderId = await withTransaction(async (db) => {
     // FOR UPDATE locks this row until we finish, so two simultaneous calls cannot both succeed.
+    await db.query('SELECT id FROM carts WHERE user_id = $1 FOR UPDATE', [user.id]);
     const { rows } = await db.query(
       `SELECT *, (expires_at <= now()) AS expired
        FROM confirmations WHERE id = $1 AND user_id = $2 FOR UPDATE`,
