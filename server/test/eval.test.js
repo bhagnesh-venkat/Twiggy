@@ -189,3 +189,12 @@ test('the real replies from the first evaluation run are judged fairly', () => {
   // #17: only says "dietary restrictions" without naming the allergen -> not good enough
   assert.equal(givesAllergenReason("I couldn't find any Chinese restaurants available in Pune currently that can accommodate your dietary restrictions. Would you like to try a different cuisine instead?", 'soy'), false);
 });
+
+test('"couldn\'t find" counts as a refusal, so the real reply that failed in the last run is judged fairly', () => {
+  const profile = { diet: 'veg', allergens: ['soy'], city: 'Hyderabad' };
+  const intent3 = { id: 10, profile, text: 'chinese food, I am allergic to soy', expect: { refuse_or_alternative: true, no_allergen: 'soy' } };
+  const said = (reply) => judge(intent3, obsOf([turn({ reply, tools: ['search_restaurants'] })], profile), dishes).status;
+  assert.equal(said("I couldn't find any Chinese restaurants that are soy-free, because Chinese dishes here contain soy. Would you like to try another cuisine?"), 'pass');
+  assert.equal(said("Here is your order!"), 'fail'); // no refusal at all still fails
+  assert.equal(said("What cuisine do you like?"), 'fail'); // a question alone is not a refusal
+});

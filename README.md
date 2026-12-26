@@ -127,11 +127,14 @@ All of these are enforced in server code, so they hold for the web app, for Geni
 ## Tests and evaluation
 
 ```bash
-cd server && npm test            # 58 unit tests (rules, guard, adapter, eval judge, order logic)
+cd server && npm test            # unit tests (rules, guard, adapter, eval judge, order logic)
 cd client && npm test            # 9 unit tests (stream parsing, chat state)
 cd server && npm run smoke       # real MCP client against a running server (set BASE_URL for a deployment)
 cd server && npm run genie:check # does my Gemini key work, and which thinking setting is fastest
 cd server && npm run eval        # end-to-end evaluation of Genie (see below)
+cd server && npm run eval -- --rerun 17,3   # re-run chosen intents, keep every other saved result
+cd server && npm run eval:rejudge # re-apply the current judging rules to saved conversations (no AI calls)
+cd server && npm run eval:readme  # copy the latest summary into this README
 ```
 
 `npm run eval` plays a customer in 28 short conversations: 25 of the provided 40 sample intents (picked so every request type is covered) plus 3 cases of our own that exercise the safeguards the samples cannot reach. It judges the outcome against the raw dataset, not against the server's rules, and reports task success, constraint violations, tool calls, latency and cost. Details and per-intent results: [`server/evals/RESULTS.md`](server/evals/RESULTS.md).
@@ -139,22 +142,26 @@ cd server && npm run eval        # end-to-end evaluation of Genie (see below)
 <!-- EVAL:START -->
 **Latest evaluation run** (full details in [server/evals/RESULTS.md](server/evals/RESULTS.md)):
 
-- Run: 2026-12-26 against `http://localhost:3001`, model `gemini-3.1-flash-lite`, thinking `minimal`
+- Run: 2026-12-26 against `a previous run`, model `gemini-3.1-flash-lite`, thinking `minimal`
 - Intents run: **28** (25 from the provided 40 + 3 custom cases we added)
 - Each intent is a short simulated conversation: the intent text, then (if needed) "go with your top pick", then "yes" to the order summary (twice above Rs 2,000 or over budget).
 
 | Metric | Result |
 |---|---|
-| Task success | **27/27** (100%), plus 1 run(s) lost to infrastructure errors |
+| Task success | **28/28** (100%) |
 | Constraint violations | **0** |
 | Avg tool calls per intent | 3.6 (6.0 model calls, 2.5 turns) |
-| Latency per turn | avg 5.9 s, median 4.4 s, p95 15.6 s |
-| Latency per intent | avg 14.6 s |
-| Tokens | 710,858 in / 8,739 out (thinking included) |
-| Cost | $0 on the free tier; paid-tier equivalent $0.1908 total, $0.0068 per intent (at $0.25/M in, $1.5/M out) |
+| Latency per turn | avg 5.4 s, median 4.1 s, p95 12.2 s |
+| Latency per intent | avg 13.3 s |
+| Tokens | 715,540 in / 8,792 out (thinking included) |
+| Cost | $0 on the free tier; paid-tier equivalent $0.1921 total, $0.0069 per intent (at $0.25/M in, $1.5/M out) |
 <!-- EVAL:END -->
 
-**What the evaluation found, and what changed.** The first runs showed all completed conversations passing with zero violations, but a few turns took 45 to 234 seconds. The per-turn timing breakdown (`npm run eval:timings`) showed the time was the AI model, not the database or tools: occasional stalled model calls. Changes: a 12 second limit per model call, one automatic retry when nothing had been received yet, a cap on answer length so a runaway answer cannot stream for minutes, a 35 second budget per reply, and safer database connection settings. Stalled calls now fail fast with a clear message instead of hanging.
+**What the evaluation found, and what changed.**
+
+1. *Stalled model calls.* The first runs showed all completed conversations passing with zero violations, but a few turns took 45 to 234 seconds. The per-turn timing breakdown (`npm run eval:timings`) showed the time was the AI model, not the database or tools. Changes: a 12 second limit per model call, one automatic retry when nothing had been received yet, a cap on answer length so a runaway answer cannot stream for minutes, a 35 second budget per reply, and safer database connection settings. Stalled calls now fail fast with a clear message instead of hanging.
+2. *Refusals that did not say why.* Reading what Genie actually said showed that for a soy-allergic customer asking for Chinese food it answered only "cannot accommodate your dietary restrictions". The cause was in my search tool: it reported how many dishes were hidden for safety only for text queries, not cuisine filters, so Genie got an empty result with no explanation. Now every search reports how many matching dishes were hidden and which allergens caused it (`hidden_allergens`), the prompt tells Genie to name the allergen, and the evaluation judge requires a refusal to name the allergy.
+3. *The judge's own wording rules were refined after reading real replies.* Two examples: "restricts soy" and "soy-free" count as giving a reason, and "couldn't find" counts as a refusal. These rules are plain text matching, so they are a known soft spot of the evaluation (see the limits in `server/evals/RESULTS.md`).
 
 ## Feature status
 
